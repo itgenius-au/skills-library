@@ -219,6 +219,27 @@ def test_my_drive_file_under_public_folder_is_inherited_yes(monkeypatch, tmp_pat
     assert (r["inherited"], r["inherited_from"]) == ("yes", "P1")
 
 
+def test_my_drive_explicit_direct_detail_wins_over_a_public_parent(monkeypatch, tmp_path):
+    # The permission carries its own details with a direct entry: it is direct, whatever the parent holds.
+    perm = anyone(details=[{"inherited": False}, {"inherited": True}])
+    api = one_user_api([myfile("F1", parents=["P1"], perms=[perm])])
+    api.files["P1"] = folder("P1", "Public", parents=["R"], perms=[anyone("fold")])
+    api.files["R"] = folder("R", "My Drive", perms=[])
+    run(monkeypatch, api, tmp_path, "--user", "u@example.com")
+    r = rows_of(tmp_path)[0]
+    assert (r["inherited"], r["inherited_from"]) == ("no", "")
+
+
+def test_my_drive_explicit_inherited_details_win_over_a_private_parent(monkeypatch, tmp_path):
+    # Every detail says inherited: the details decide, not the ancestor walk.
+    perm = anyone(details=[{"inherited": True}])
+    api = one_user_api([myfile("F1", parents=["P1"], perms=[perm])])
+    api.files["P1"] = folder("P1", "Private", parents=["R"], perms=[])
+    api.files["R"] = folder("R", "My Drive", perms=[])
+    run(monkeypatch, api, tmp_path, "--user", "u@example.com")
+    assert rows_of(tmp_path)[0]["inherited"] == "yes"
+
+
 def test_my_drive_file_under_private_folder_is_inherited_no(monkeypatch, tmp_path):
     api = one_user_api([myfile("F1", parents=["P1"])])
     api.files["P1"] = folder("P1", "Private", parents=["R"], perms=[{"type": "user"}])

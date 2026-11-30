@@ -52,7 +52,7 @@ def sensitive_words(name):
 
 
 def details_inherited(perm):
-    """(inherited, from) for a shared-drive permission. permissionDetails is a list: direct if any entry says inherited false."""
+    """(inherited, from) from a permission's own details. permissionDetails is a list: direct if any entry says inherited false."""
     flags = [d.get("inherited") for d in perm.get("permissionDetails") or [] if isinstance(d, dict)]
     if any(f is False for f in flags):
         return "no", ""
@@ -119,7 +119,7 @@ def make_rows(anc, tenant, owner, acted_as, reader, token, f, perms):
     path = "/".join(a["name"] for a in reversed(chain))
     rows = []
     for p in links:
-        if f.get("driveId"):
+        if f.get("driveId") or p.get("permissionDetails"):  # explicit details decide, on My Drive too
             inh, frm = details_inherited(p)
         elif f.get("inheritedPermissionsDisabled") is True:  # limited access on the file itself: nothing above applies
             inh, frm = "no", ""
