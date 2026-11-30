@@ -97,28 +97,13 @@ Write to the tools your team works in, with checks before each write.
 |---|---|
 | `google-chat-update` | Post, reply, react, search and read Google Chat threads as a bot or as yourself, with a dry run, a duplicate-post check, and real mentions. |
 | `asana-update` | Write to Asana through checked scripts: comments (with an author line and real mentions), edits, attachments, task create with a duplicate check, field updates, completion, and time entries. |
+| `gws-drive-public-link-audit` | Find Google Drive files shared with anyone who has the link or with a whole domain, flag sensitive-looking names, then remove direct links on the owner's go, with a dry run and an undo log. Finding is read-only and never opens file content. |
 
 ### Guides
 
 | Guide | What it covers |
 |---|---|
 | [Claude Code on a VM](./docs/claude-code-vm-setup-spec.md) | Run Claude Code on an always-on Linux VM and drive it from your phone. A full setup spec: sizing, systemd units, sign-in, updates, multiple accounts, security, and troubleshooting. Not tied to one cloud provider. |
-
-### Renamed skills
-
-Version 1.2.0 renamed several skills to match the names we use in-house. The old
-names still work until 2026-11-21: each one is a small alias that forwards to the new skill.
-
-| Old name | New name |
-|---|---|
-| `quad-review`, `triple-review` | `review-swarm` |
-| `codex-review` | `review-with-codex` |
-| `gemini-review` | `review-with-gemini` |
-| `zai-review` | `review-with-glm` |
-| `fable-review` | `review-with-claude` |
-| `ai-debate` | `review-debate` |
-| `deploy-safely` | `dev-deploy-safely` |
-| `cleanup-git` | `repo-cleanup` |
 
 ## Prerequisites
 
@@ -162,6 +147,11 @@ You only need the tools for the skills you use.
 - **`asana-update`**: Python 3 and an Asana token: a personal access token or a service
   account token, as `ASANA_TOKEN` or in Google Secret Manager (then also the `gcloud` CLI).
   Set it up in `~/.claude/asana-update.config.json` (see the skill's `templates/` folder).
+  Its tests use `pytest`.
+- **`gws-drive-public-link-audit`**: Python 3.10 or later with `google-auth` and `requests`
+  (`pip install google-auth requests`), and a Google Workspace service account with
+  domain-wide delegation, named by `--key-file` or `GOOGLE_APPLICATION_CREDENTIALS`. A
+  Workspace super admin authorizes the scopes once (see the skill's `references/setup.md`).
   Its tests use `pytest`.
 - **Build and deploy skills**: adapt the deploy examples (containers, static,
   file hosts) to your own stack. They call the review skills above for their

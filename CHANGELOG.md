@@ -3,6 +3,18 @@
 This project uses semantic versions. A new or renamed skill is a minor bump. A fix or a docs
 change is a patch.
 
+## 1.5.0 - 2026-11-30
+
+- Added `gws-drive-public-link-audit`: find Google Drive files shared with anyone who has the link
+  or with a whole domain, then remove the direct links on the owner's go, with a dry run and an
+  undo log. It reads a service-account key you name with `--key-file` or
+  `GOOGLE_APPLICATION_CREDENTIALS`. Needs Python 3.10 or later and `pip install google-auth requests`.
+- Retired the nine expired rename aliases: `ai-debate`, `cleanup-git`, `codex-review`,
+  `deploy-safely`, `fable-review`, `gemini-review`, `quad-review`, `triple-review` and
+  `zai-review`. Use `review-debate`, `repo-cleanup`, `review-with-codex`, `dev-deploy-safely`,
+  `review-with-claude`, `review-with-gemini`, `review-swarm` (for both `quad-review` and
+  `triple-review`) and `review-with-glm`. The README "Renamed skills" table is gone.
+
 ## 1.4.0 - 2026-11-05
 
 - Added two team-tool skills: `google-chat-update` (post, reply, react, search and read
