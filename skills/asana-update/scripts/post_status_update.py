@@ -41,7 +41,10 @@ STATUS_TAGS = frozenset({"body", "strong", "em", "ul", "ol", "li", "a"})
 DUPLICATE_WINDOW = timedelta(hours=24)
 LIST_FIELDS = "title,status_type,text,created_at"
 READ_FIELDS = "title,status_type,text,html_text,permalink_url"
-_AUTHOR_RE = re.compile(r"^\s*Written by Claude(?: for [^.]*)?\.\s*", re.IGNORECASE)
+def _author_strip_re():
+    labels = {"claude", (_asana.AUTHOR_LABEL or "Claude").lower()}
+    alt = "|".join(re.escape(label) for label in sorted(labels, key=len, reverse=True))
+    return re.compile(rf"^\s*Written by (?:{alt})(?: for [^.]*)?\.\s*", re.IGNORECASE)
 
 
 def _now():
@@ -54,7 +57,7 @@ def _key(body, is_html=False):
     decoded) only from an HTML body: a plain text "a < b and c > d" keeps every character,
     as does the API's plain `text` field."""
     plain = html.unescape(re.sub(r"<[^>]+>", " ", body or "")) if is_html else (body or "")
-    plain = _AUTHOR_RE.sub("", plain)
+    plain = _author_strip_re().sub("", plain)
     return re.sub(r"\s+", "", plain).lower()
 
 

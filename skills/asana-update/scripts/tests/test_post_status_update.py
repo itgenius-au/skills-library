@@ -298,6 +298,22 @@ def test_plain_text_with_a_less_than_sign_is_not_a_failed_readback(setup, capsys
 def test_a_changed_sign_or_decimal_point_is_a_different_body():
     assert psu._key("Net change: -$1,000") != psu._key("Net change: $1,000")
     assert psu._key("Growth 1.5%") != psu._key("Growth 15%")
+
+
+def test_custom_author_label_is_stripped_in_key_and_readback(setup, monkeypatch, capsys):
+    monkeypatch.setattr(_asana, "AUTHOR_LABEL", "MyAgent")
+    monkeypatch.setattr(_asana, "MY_USER_GID", ME)
+    fake = FakeAsana(rows=[{"gid": "OLD", "title": "Week 48",
+                            "text": "Written by MyAgent for Jon.\nAll good this week.", "created_at": _ago(1)}])
+    setup(fake, agent=False)
+    with pytest.raises(SystemExit) as exc:
+        psu.main(ARGS)
+    assert "duplicate" in str(exc.value).lower() or "already posted" in str(exc.value).lower()
+    fake2 = FakeAsana(readback={"text": "Written by MyAgent for Jon.\nAll good this week.",
+                                "html_text": "<body>Written by MyAgent for Jon.<br>All good this week.</body>"})
+    setup(fake2, agent=False)
+    assert psu.main(ARGS) == 0
+    assert capsys.readouterr().out.startswith("Posted status update SU9 ")
     assert psu._key("<body>All  good\nthis week.</body>", is_html=True) == psu._key("all good this week.")
     # plain text keeps its angle brackets; an HTML body's entities decode to the same characters
     assert psu._key("Latency < 100 ms; throughput > 50") != psu._key("Latency < 200 ms; throughput > 50")
