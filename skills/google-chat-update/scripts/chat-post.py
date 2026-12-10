@@ -2537,6 +2537,25 @@ def collect_move(sources: list, extra: list, target: str, token: str) -> list:
     return sorted(msgs, key=lambda m: m.get("createTime") or "")
 
 
+def move_source_state(m: dict) -> tuple:
+    """Captured content & attachment state of a source message, to detect mid-run edits."""
+    attachments = tuple(
+        (
+            a.get("source") or "",
+            (a.get("driveDataRef") or {}).get("driveFileId") or "",
+            a.get("contentName") or "",
+            a.get("name") or "",
+        )
+        for a in (m.get("attachment") or [])
+    )
+    return (
+        repost_text(m),
+        text_with_mentions(m),
+        attachments,
+        m.get("lastUpdateTime") or "",
+    )
+
+
 def plan_move(msgs: list, dir_token: str, target_msgs: list) -> list:
     """One step per message: author id and email, the text to post, and the copy already
     in the target when a past run posted it. A copy counts only when it has the same author
@@ -2586,6 +2605,7 @@ def plan_move(msgs: list, dir_token: str, target_msgs: list) -> list:
                      "Nothing was changed.")
         plan.append({"name": m["name"], "uid": uid, "email": emails[uid], "text": text,
                      "time": m.get("createTime") or "?", "links": len(links),
+                     "source_state": move_source_state(m),
                      "copy": take_copy(uid, {text, old_text} - {""}, m.get("createTime") or "")})
     return plan
 
@@ -2675,8 +2695,10 @@ def cmd_move_into_thread(args):
                 sys.exit(1)
             print(f"POSTED {name} as {p['email']}")
         again = collect_move(sources, extra, target, reader)
-        if [m["name"] for m in again] != [p["name"] for p in plan]:
-            stopped("the sources changed while the copies were posted (a new or deleted message)")
+        if [(m["name"], move_source_state(m)) for m in again] != [
+            (p["name"], p["source_state"]) for p in plan
+        ]:
+            stopped("the sources changed while the copies were posted (new, edited, or deleted message)")
             sys.exit(3)
         phase = "delete"
         for p in reversed(plan):

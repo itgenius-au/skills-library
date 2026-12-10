@@ -159,6 +159,25 @@ def test_happy_path_posts_as_authors_in_order_then_deletes(monkeypatch, capsys):
     assert "MOVED 2 message(s)" in out
 
 
+def test_source_edit_mid_run_deletes_nothing(monkeypatch, capsys):
+    space = setup(monkeypatch, base_msgs())
+
+    def edit_source(s):
+        if s.n == 2:
+            m = s.msgs[f"{SP}/messages/SRC.SRC"]
+            m["text"] = "edited question"
+            m["lastUpdateTime"] = "2026-12-10T00:01:00Z"
+
+    space.after_post = edit_source
+    with pytest.raises(SystemExit) as e:
+        chat_post.cmd_move_into_thread(Args(yes=True, expect=2))
+    assert e.value.code == 3
+    assert not any(c[0] == "DELETE" for c in space.calls)
+    assert space.msgs[f"{SP}/messages/SRC.SRC"]["text"] == "edited question"
+    err = capsys.readouterr().err
+    assert "sources changed" in err and "No original was deleted" in err
+
+
 def test_source_change_mid_run_deletes_nothing(monkeypatch, capsys):
     space = setup(monkeypatch, base_msgs())
 

@@ -47,6 +47,7 @@ SESSION_DAYS = 3
 OTHER_DAYS = 7
 MANIFEST_KEEP_DAYS = 90
 DEFAULT_LOG_DIR = "/var/log/claude-vm-tmp-sweep"
+MOUNTINFO_PATH = "/proc/self/mountinfo"
 DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
 USE_CTIME = True  # main() turns this off for a fixture root: a test cannot backdate ctime
 
@@ -150,6 +151,40 @@ def socket_paths():
     return [f[7] for f in (line.split(None, 7) for line in lines) if len(f) == 8]
 
 
+def _decode_mountinfo_path(raw):
+    # /proc/self/mountinfo escapes space, tab, newline, backslash as \040, \011, \012, \134.
+    return re.sub(r"\\([0-7]{3})", lambda m: chr(int(m.group(1), 8)), raw)
+
+
+def mount_points():
+    """Return every mount point listed in /proc/self/mountinfo (raw and resolved)."""
+    try:
+        with open(MOUNTINFO_PATH, encoding="utf-8", errors="surrogateescape") as fh:
+            lines = fh.read().splitlines()
+    except OSError as exc:
+        raise Abort(f"cannot read {MOUNTINFO_PATH}: {exc}") from exc
+    mounts = []
+    for line in lines:
+        fields = line.split()
+        if len(fields) >= 5:
+            mp = _decode_mountinfo_path(fields[4])
+            mounts.append(os.path.normpath(mp))
+            mounts.append(real_path(mp))
+    return mounts
+
+
+def has_mount_at_or_under(path, mounts):
+    """True if path is a mount point or contains a mount point beneath it."""
+    norm = os.path.normpath(path)
+    real = real_path(path)
+    for base in (norm, real):
+        prefix = "/" if base == "/" else base + "/"
+        for mp in mounts:
+            if mp == base or mp.startswith(prefix):
+                return True
+    return False
+
+
 def is_fresh(st, cutoff):
     return st.st_mtime >= cutoff or (USE_CTIME and st.st_ctime >= cutoff)
 
@@ -215,13 +250,14 @@ def candidates(root):
             yield path, "other"
 
 
-def build_plan(root, device, references):
+def build_plan(root, device, references, mounts=None):
     now = time.time()
+    mounts = mount_points() if mounts is None else mounts
     plan, kept, git_kept = [], {"session": 0, "other": 0}, []
     for path, kind in candidates(root):
         days = SESSION_DAYS if kind == "session" else OTHER_DAYS
         size, keep, has_git = scan(path, now - days * 86400, device)
-        if keep or path in references:
+        if keep or has_mount_at_or_under(path, mounts) or path in references:
             kept[kind] += 1
         elif has_git:
             git_kept.append({"path": path, "bytes": size})
@@ -303,10 +339,11 @@ def run_deletes(root, plan, device, record=None):
             say(f"STOPPED before {path}: the manifest cannot record results. Later items were not touched.")
             break
         try:
-            # Read the processes first: the file check must be the last check before the delete.
+            # Read the processes and mountinfo first: the file check must be last before delete.
             references = live_references()
+            mounts = mount_points()
             _, keep, has_git = scan(path, now - item["days"] * 86400, device)
-            if keep or has_git or path in references:
+            if keep or has_git or has_mount_at_or_under(path, mounts) or path in references:
                 skipped += 1
                 record({"path": path, "result": "kept"})
                 continue
