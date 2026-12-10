@@ -79,6 +79,7 @@ Keep the repo, the machine, and the session clean.
 | `session-recovery` | Find background Claude Code sessions that went offline, check what each one was doing, and wake the ones you choose on their own threads. |
 | `claude-vm-ops` | Operate a Claude Code VM safely: diagnose slowness, a lost or expiring sign-in, a full disk, or servers on an old version. Changes nothing without your approval. |
 | `plugin-fresh-install-test` | Test what a brand-new machine actually gets from a Claude Code plugin (skills, SessionStart context, guards), graded from events, not the model's self-report. |
+| `session-vault-setup` | Opt-in, least-privilege session logging from Claude Code (plus optional Codex and Antigravity sync) to your own Google BigQuery dataset, with secret redaction and daily backfill. |
 
 ### Writing and daily
 
@@ -153,6 +154,10 @@ You only need the tools for the skills you use.
   domain-wide delegation, named by `--key-file` or `GOOGLE_APPLICATION_CREDENTIALS`. A
   Workspace super admin authorizes the scopes once (see the skill's `references/setup.md`).
   Its tests use `pytest`.
+- **`session-vault-setup`**: your own GCP project with BigQuery and Secret Manager enabled, the
+  `gcloud` and `bq` CLIs, `jq`, and Python 3 (3.10+ recommended for `gcloud`). Set it up in
+  `~/.claude/session-vault-setup.config.json` (see the skill's `templates/` folder). Its tests
+  use `pytest`.
 - **Build and deploy skills**: adapt the deploy examples (containers, static,
   file hosts) to your own stack. They call the review skills above for their
   review gates.
