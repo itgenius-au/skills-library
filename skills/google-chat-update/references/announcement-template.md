@@ -1,40 +1,32 @@
 # Announcing a skill, plugin or process change in Google Chat
 
-Use this when a skill, plugin or process change has landed and its users should hear about it. Post only on the requester's go, and
-show the exact text first.
+Use this when a skill, plugin or process change has landed and its users should hear about it. A post in a single team's space that passes `--audience` with an agent identity can go with `--internal-no-go`; an organization-wide announcement waits for an explicit go. Show the exact text first when approval is needed.
 
 ## Where and as whom
 
-- **Space:** the space whose people use the change (a team's own skill goes to that team's space; a
-  company-wide change goes to the company-wide space the requester names).
-- **Identity:** `--identity self` when the requester asked for the post and has admin DWD (it shows as them);
-  otherwise the bot. See "Two write identities" in SKILL.md.
-- **Mentions:** no `@all` unless the requester asks. The thread title is enough, and it saves a ping to everyone.
+- **Space:** the team space whose people use the skill, or the organization-wide announcements room named by the user. If a room search returns nothing, test the search on a room you know exists before picking a fallback.
+- **Identity:** for a single team's space, use the agent identity (`--identity bot` or an agent's `--identity user`) with `--internal-no-go`. Organization-wide posts wait for a go; `--identity self` is only for when the requester asked for the post and has admin DWD, and `--audience` refuses it as a no-go path. See "Write identities" in `SKILL.md`.
+- **Mentions:** no `@all` unless the user asks. Put any person mention in the body reply, never the opener title.
 
 ## Shape: an opener, then the body as the first reply
 
-Post a short opener as a new top-level message (it becomes the thread title), then post the body with
-`reply` to that thread. A long first message makes a poor thread title in the space list. This shape is
-the rule for every new thread the skill posts, not only announcements (SKILL.md Workflow step 5). If
-`search` finds a live thread on this same change (SKILL.md Workflow step 2), reply there instead. A later
-update to something announced before is a new change, so it gets a new thread.
+Post a short opener as a new top-level message (Workflow step 5 in `SKILL.md`), then post the body with `reply`. If `search` finds a live, non-stale thread on this same change (Workflow step 2), reply there instead. A later update to something announced earlier is a new change, so start a new thread.
 
-```
-python3 scripts/chat-post.py post  --identity self spaces/<SPACE_ID> "<Skill Name> skill <one emoji>"
-python3 scripts/chat-post.py reply --identity self spaces/<SPACE_ID>/threads/<THREAD_ID> --text-file body.txt
+```bash
+python3 scripts/chat-post.py post --identity bot --internal-no-go spaces/<SPACE_ID> "<Skill Name> skill"
+python3 scripts/chat-post.py reply --identity bot --internal-no-go spaces/<SPACE_ID>/threads/<THREAD_ID> --text-file /tmp/body.txt
 ```
 
-Then list the space and check that both messages are in the thread.
+Then read the thread back with `read-thread` to confirm both messages landed in order.
 
 ## Body template
 
-Keep each part to one or two sentences. Write in the requester's voice, in plain words.
+Keep each part to one or two sentences. Write in the user's voice, plain words, no em dashes.
 
 ```
-New in our team Claude skills: *<Skill Name>*, for <what it is for, in one line>.
+New in our team skills: *<Skill Name>*, for <what it is for, in one line>.
 
-To get it: run `claude plugin marketplace update <marketplace>`, then `claude plugin install <plugin>@<marketplace>`
-(or `claude plugin update <plugin>` if you already have it), and start a new Claude session. Then ask, for
+To get it: update your skills/plugin source and start a new session. Then ask, for
 example, _"<example request 1>"_ or _"<example request 2>"_.
 
 It <what it does, in steps the reader recognises>. <Its safety line: what it never does on its own, and
@@ -43,24 +35,21 @@ what needs approval.>
 <Scope: what it covers. Any one-time setup the reader may need, with the exact command.>
 
 First use: <the real case it was built from, without naming a customer>.
+
+Learn more: <link to its help or setup guide, for example the skill's SKILL.md>
 ```
 
-For an existing skill that changed, replace the first two parts with "Update to *<Skill Name>*: <what
-changed>" and "To get it: run `claude plugin marketplace update <marketplace> && claude plugin update <plugin>`,
-then start a new Claude session."
+For an existing skill that changed, replace the first two parts with "Update to *<Skill Name>*: <what changed>" and the update instruction.
 
 ## Announcing a process, SOP or plugin change
 
-The body template above is for a skill. For a process, SOP or plugin change, keep the shape (an opener, then the body as the first reply) and change the content.
+Keep the same shape (an opener, then the body as the first reply) and adapt the content:
 
-- **The opener names the move.** When one system or process replaces another, name both ("Expense claims are moving from the old form to the new portal"). "SOP update: ..." does not tell a reader what changed.
-- **The body says** what changed (before and now), what staff do now, and the link to the changed section.
-- **A change about access levels lists what each level can do,** one short list per level, each line checked against the product's docs or code. Do not use customer stories as the examples.
-- **Screenshots go after the body, as one reply per image,** each with a one-line caption. Readers then see them in the thread. This overrides the "zip many images" line in SKILL.md, for announcement screenshots only. Each reply uses the self-post attachment route in SKILL.md. Show the opener, the body and every image with its caption in one preview, and get one go for the set. Save each message's name to a file as it lands, and skip saved steps on a re-run. Before any re-run, list the thread: a reply that timed out can have landed without being saved. Show what remains and ask again. Take the screenshots from a test workspace, never a customer's.
+- **The opener names the move.** When one system or process replaces another, name both ("Contacts are moving from System A to System B"). Avoid generic titles like "SOP update: ...".
+- **The body states** what changed (before and now), what readers do now, and a link to the updated guide.
+- **A change about access levels lists what each level can do,** one short list per level, each line checked against the code or live configuration. Do not use real customer examples.
+- **Screenshots go after the body, as one reply per image,** each with a one-line caption (this is an exception to zipping multiple images, for announcement walkthroughs). Each reply uses `--identity self --attach <file>`. Show the opener, body, and every image with its caption in one preview and get one go for the set. Save each posted message name as it lands and skip saved steps on a retry; before any retry, run `read-thread <thread> --full`, show what remains, and confirm again. Capture screenshots from a test workspace, never a customer's.
 
-## Formatting reminders
+## Reminders
 
-- Bold is `*single asterisks*`; italics are `_underscores_`; code is backticks. Convert a markdown draft
-  before posting.
-- Do not name a customer in a team-wide post. Describe the case ("after a customer reported a problem").
-- Check dates in the text against today's date before posting ("today" can be wrong a day later).
+Do not name a customer in a team-wide post: describe the case generically ("after a duplicate charge"). Verify every date against today's date before posting.

@@ -31,6 +31,7 @@ Prove or kill the hypothesis by looking at real state, not by reasoning about wh
 - **Measure live, never reason from the recipe.** Read the actual value, the actual response, the actual row, the actual log line - from the running system, not from the docs, the comment, or your memory of how it works. Documentation and prior claims are unverified hypotheses.
 - **Narrow it.** Bisect the input, the code path, the commit range (`git bisect`), or the time window until the boundary between works and fails is a single change. Add temporary instrumentation (a log, a breakpoint, a printed value) at the boundary.
 - **Confirm a negative with a positive control.** "Zero results" is not a finding until a case you KNOW should return results does. If nothing reproduces, prove your harness can observe a failure at all.
+- **No log access?** When you cannot read the failing service's logs (missing permissions on its cloud project), reproduce the dependency's workload from outside with read-only calls. Time it against the limit in the path (proxy or client timeout) - e.g., ~165 sequential API reads taking 127 s against a 30 s proxy limit vs 10 s at concurrency 8 proves the cause without logs. State the timing caveat: your location and the service region differ.
 
 Loop 2 → 3 until one hypothesis is confirmed by evidence. Do not proceed to the fix on a theory you have not proven.
 
@@ -40,6 +41,9 @@ Fix the cause you proved, not the symptom. A clamp on a bad value, a retry aroun
 ### 5. Verify
 - Re-run the step-1 reproduction: it must now pass.
 - **Add a regression test** that fails without the fix and passes with it - this is how the bug stays dead.
+  To prove the red, revert ONLY the fix: change the production file by one unique-text edit (exactly one match),
+  run the new test, see it fail on its own assertion, restore the file, and run it green. Never use a bare `git stash`: it
+  stashes a tracked new test too, so the run is a false red or no run at all.
 - Confirm you did not just move the bug: re-run the surrounding suite and check the adjacent paths the fix touched.
 - For a live-surface bug, verify on the real surface (hand to `dev-qa-verify` if it has a UI surface).
 
@@ -54,6 +58,7 @@ Fix the cause you proved, not the symptom. A clamp on a bad value, a retry aroun
 | "I can't reproduce it, but I think I know the fix" | An unreproduced fix is unverifiable. Reproduce first (step 1). |
 | "The docs / comment say it works this way" | Docs are a hypothesis. Measure the live value (step 3). |
 | "Tests pass now, so it's fixed" | Did you re-run the exact reproduction and add a regression test? (step 5) |
+| "This build only adds diagnostics" (but it also carries a guessed fix) | A diagnostic build that also changes behaviour is a guess shipped to production. Ship the probe alone, or prove the cause first. |
 | "Let me change a few things and re-run" | Change ONE thing at a time, or you cannot attribute the result. |
 | "It failed again, the same way - let me retry" | A second identical failure means the approach is wrong, not that it needs one more go. Stop retrying; diagnose off the failing path (one hypothesis, proven against live state) before the next attempt. |
 
@@ -80,6 +85,19 @@ trace. It can surface a two-threads-on-one-socket race quickly. In order:
 
 Not every container-platform 503 is your code: a ~30 s 503 with NO app log, on an instance whose next line is
 "Starting new instance. Reason: AUTOSCALING", is a cold-start queue timeout.
+
+A proxy/CDN origin 503 at ~160 ms, with NO container request log and a silent stderr, can be a
+project billing disable: check system logs (`varlog/system`) for `Billing disabled. Shutting down instance.` and the Cloud
+Billing audit log for `DisableResourceBilling`.
+After billing is re-enabled, stopped Compute Engine VMs remain `TERMINATED` and must be started again explicitly.
+
+## Recipe: a Google API answers reads but refuses writes
+
+When a Google API returns 200 on reads and 404 or 403 on every write, debug in order:
+
+1. **Read the API's setup page before you touch code.** Some APIs need project-side setup for create, update, and delete that reads do not (for example, the Google Chat API needs its Cloud Console "Configuration" filled in).
+2. **Read what the API answered from Cloud Monitoring** when client DevTools are unavailable and the app logs no error text. Query `serviceruntime.googleapis.com/api/request_count`, resource type `consumed_api`, service `<api>.googleapis.com`, grouped by `resource.labels.method` and `metric.labels.response_code`. Counts lag a few minutes: poll until the test call shows.
+3. **Run a positive control first.** A method you know was called must appear in the counts.
 
 ## Relationship to other skills
 

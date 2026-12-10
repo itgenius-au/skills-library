@@ -25,6 +25,8 @@ def isolate_from_real_config(monkeypatch):
     monkeypatch.setattr(_asana, "MY_USER_GID", "")
     monkeypatch.setattr(_asana, "AGENT_USER_GIDS", [])
     monkeypatch.setattr(_asana, "DEFAULT_SECTIONS", {})
+    monkeypatch.setattr(_asana, "WRITE_DEFAULTS", dict(_asana._defaults.EMPTY))
+    monkeypatch.setattr(_asana, "WRITE_DEFAULTS_PROBLEM", None)
 
 
 @pytest.fixture(autouse=True)

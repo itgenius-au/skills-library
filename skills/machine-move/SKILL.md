@@ -63,7 +63,9 @@ Anything that wip-commits for you (an auto-commit hook, an editor) but never pus
 - **Per-repo resilient.** One repo's failure never aborts the sweep. Collect failures and report them.
 - **Preserve before reconcile.** The backup tag exists before any rebase.
 
-## Step 0: Setup readiness (always first, read-only)
+## Step 0: Staleness check and setup readiness (always first, read-only)
+
+Before running any sweep scripts, confirm you are not running stale instructions or scripts: fetch `origin` and check `git log --oneline HEAD..origin/main -- <your sync skill and scripts>`. If `origin/main` has newer logic and the checkout is clean, run `git pull --ff-only` and **read the updated `SKILL.md` from disk** before continuing (re-invoking a skill in the same session returns the cached copy). From a worktree session, fast-forward the clean main checkout first so script paths under `$MAIN/scripts/` run the latest code.
 
 SYNC assumes SETUP has run once on this machine (or, on a shared host, this account). On a machine that was never set up, a sweep would "succeed" on a half-empty environment: no child repos, no settings, no hooks. Check first, and stop if SETUP never ran.
 
@@ -107,7 +109,7 @@ Fetch every repo and report what a sync WOULD do. Nothing changes.
 done
 ```
 
-Present it as a table, one row per repo (and per worktree): uncommitted, stashes, local-only branches, unpushed, behind. Classify each branch: `IN-SYNC`, `WOULD-PUSH`, `WOULD-FF-PULL`, `WOULD-REBASE` (disjoint divergence), `SURFACE` (overlapping divergence, needs a human). For each worktree: `WT-WOULD-PUSH`, `WT-WOULD-COMMIT` (dormant dirty), `WT-BEHIND` (clean, behind its own remote), `WT-SKIP` (detached HEAD or mid-sequencer), `WT-SKIP-DIRTY` (live, leave alone). Flag every non-clean row.
+Present it as a table, one row per repo (and per worktree): uncommitted, stashes, local-only branches, unpushed, behind. Classify each branch: `IN-SYNC`, `WOULD-PUSH`, `WOULD-FF-PULL`, `WOULD-REBASE` (disjoint divergence), `UPSTREAM-GONE` (remote branch deleted on origin), `SURFACE` (overlapping divergence, needs a human). For each worktree: `WT-WOULD-PUSH`, `WT-WOULD-COMMIT` (dormant dirty), `WT-BEHIND` (`ff-safe=yes` when clean and behind its own remote), `WT-WOULD-FF`, `WT-BACKED-UP` (tracks default branch, already contained on `origin/<branch>`), `WT-UPSTREAM-GONE` (`unique=N` counts commits not on default branch), `WT-SKIP` (detached HEAD or mid-sequencer), `WT-SKIP-DIRTY` (live, leave alone). Flag every non-clean row.
 
 If you only came for the pre-flight audit, stop here and report: "Safe to leave" (all clean and pushed) or the list of problems with the fix for each.
 
@@ -135,7 +137,7 @@ A clean, dormant worktree that is simply behind its own remote (the branch advan
 
 Everything left under NEEDS HUMAN was deliberately untouched:
 
-- **A repo's `main` diverged with file overlap** (classically a shared index or notes file both machines edited). Your state is preserved at the `sync-backup/` tag. Resolve by hand, usually `git pull --rebase`, taking both sides of index-style collisions (preserve, do not choose), then push and re-run SYNC.
+- **A repo's `main` diverged or blocked by local drift** (classically a shared index, auto-memory link, or rewritten settings file). Compare blocking edits with `origin/main` (`git diff origin/main -- <file>`, or `git show origin/main:<file>`) BEFORE touching them. If the content is already upstream, stash tracked diffs under a dated name or move identical untracked files to a backup directory; never discard unsaved local edits (rescue in a PR or stash). Your diverged state is preserved at the `sync-backup/` tag: usually `git pull --rebase`, taking both sides of index-style collisions (preserve, do not choose), then push and re-run SYNC. On a shared host, also inspect plain (un-symlinked) `.md` files in auto-memory before a memory relinker runs so nothing un-committed gets overwritten.
 - **A worktree branch diverged.** Rare. Never reconcile worktree content automatically. Inspect, decide, resolve inside that worktree, re-run.
 
 Recurring cases with a proven fix (all keep history append-only; never force-push):
@@ -146,6 +148,10 @@ Recurring cases with a proven fix (all keep history append-only; never force-pus
 4. **`push -u` rejected on a new worktree branch** because an older session reused the same branch name, pushed and merged it, and never deleted it on origin. Check `git cherry origin/main origin/<b>` and `git cherry origin/main <b>`: if every line starts with `-`, both sides are already in main and nothing is at risk. If any line starts with `+`, that commit is unique, so stop and inspect. Never force-push over the old remote branch.
 5. **Diverged because local is a squash of wips that were already pushed** (the session squashed after the sync pushed). Wait first and do NOT reset to origin: that discards the clean squash. Only if clearly abandoned, rebase the squash onto the pushed wips as in case 2.
 6. **A stale handed-off branch** (picked up and finished on the other machine): `git cherry` shows commits patch-equivalent and the local diff adds nothing. It has no unique content; resetting it to origin or closing the worktree drops local commits, so get an explicit OK. The backup tag preserves the old state either way.
+7. **A prunable worktree whose folder is gone** (`prunable` in `git worktree list`): check `git log origin/<default>..<branch>` and `git ls-remote origin refs/heads/<branch>` from the main checkout. If `origin` already holds the SHA, run `git worktree prune -n -v` first and get approval before `git worktree prune` (or route to [`repo-cleanup`](../repo-cleanup/SKILL.md)).
+8. **`WT-SURFACE` divergence on a brand-new worktree reusing an old remote branch name**: verify `git cherry -v origin/<default> origin/<branch>` lines all start with `-` (old remote branch already landed), then run `git branch --unset-upstream` inside the worktree instead of force-pushing over the old branch.
+9. **A squash-merged worktree surfacing repeatedly (`WT-UPSTREAM-GONE`, `unique=N`)**: confirm the merged PR (`gh pr list --head <branch> --state all`) and verify every modified file matches `origin/<default>` byte-for-byte, then remove the worktree without `--force` on approval (keep local branch unless `-D` is approved; see [`repo-cleanup`](../repo-cleanup/SKILL.md)).
+10. **`WOULD-PUSH <repo> <default> (no upstream)` when local is purely behind**: confirm `git merge-base --is-ancestor <default> origin/<default>`, run `git branch --set-upstream-to=origin/<default> <default>`, and let SYNC ff-pull it.
 
 ## Step 4: Multi-machine convergence (the A -> B -> A dance)
 
@@ -160,9 +166,13 @@ A sync should leave the machine both synchronised and current. Two laptops on di
 - After any wide upgrade, re-verify the environment checks below (wrapper scripts, memory symlinks, settings), because an upgrade can silently drop entry points.
 - Keep upgrades out of the git sweep. They are slow, machine-global and can break the interpreters the sweep runs on, so a failed upgrade must never leave a half-synced repo.
 
-## Step 6: Plugins and settings
+## Step 6: Plugins, MCP hygiene, and settings
 
-Confirm the plugin/extension set and the Claude Code settings your team expects are present and identical on both machines (see Environment checks 2e-2f). If you keep a manifest of expected plugins, diff it against what is installed and prune anything the manifest dropped.
+Confirm the plugin/extension set and the Claude Code settings your team expects are present and identical on both machines (see Environment checks 2e-2f). If you keep a manifest of expected plugins, diff it against what is installed and prune anything the manifest dropped on approval.
+
+- **Installed != loaded:** check what a fresh session actually loads, not only `installed_plugins.json` entries - a stale project-scope or local-scope install record (even pointing at a deleted worktree path) can shadow newer user-scope updates.
+- **Config hygiene:** verify per-plugin config files (`~/.claude/*.config.json`) are mode `600` and hold only secret names or identifiers, never raw secret values.
+- **Shared hosts with background sessions:** prune obviously superseded user-scope MCP entries cleanly, and confirm session-pin cron jobs are intact on Linux VM accounts if you rely on [`session-recovery`](../session-recovery/SKILL.md).
 
 ## Step 7: Worktree closeout and stale sessions
 
@@ -170,12 +180,12 @@ Closing worktrees is destructive, so SYNC removes a worktree only when ALL of th
 
 - a linked worktree (never the main checkout), not locked, with a branch checked out
 - no sequencer mid-flight
-- completely clean: no tracked changes, no untracked files; any ignored file is a regenerable cache (`node_modules`, `.venv`, `__pycache__`, `dist`, `build`) or byte-identical to the main checkout's copy
+- completely clean: no tracked changes, no untracked files; any ignored file is a regenerable cache (`node_modules`, `.venv`, `__pycache__`, `dist`, `build`) or byte-identical to the main checkout's copy (such as a `.env` copied by `.worktreeinclude`)
 - HEAD is an ancestor of `origin/<default>` after a fresh fetch (a failed fetch skips the repo)
 - not live (no process cwd inside it, no running Claude Code session there)
 - idle for at least 30 days on transcript, HEAD commit date and newest file mtime
 
-Use `git worktree remove <path>` WITHOUT `--force`, so it can only succeed on a clean, merged worktree. Keep the branch (Step 8 handles it later). Every worktree outside this exact category is skipped, with the reason, and closes through your normal wrap-up or cleanup routine. A directory under `.claude/worktrees/` that git does not list is an orphan: remove it only by hand after checking its contents.
+Use `git worktree remove <path>` WITHOUT `--force`, so it can only succeed on a clean, merged worktree. Keep the branch (Step 8 handles it later). Every worktree outside this exact category is skipped, with the reason, and closes through [`session-wrap`](../session-wrap/SKILL.md), [`session-dsp`](../session-dsp/SKILL.md), or [`repo-cleanup`](../repo-cleanup/SKILL.md). A directory under `.claude/worktrees/` that git does not list is an orphan: remove it only by hand after checking its contents.
 
 Also list (read-only, never stop or delete) leftover session records older than 7 days: crashed or killed sessions leave `~/.claude/sessions/<pid>.json` entries whose pid is gone. Do not call a CLI command that lists agents for this; read the files directly, since some CLI versions delete dead-session records as a side effect.
 
@@ -192,8 +202,10 @@ git -C "$r" fetch origin --prune -q || { echo "SURFACE: fetch failed for $r, ski
 OPEN_WT=$(git -C "$r" worktree list --porcelain | awk '/^branch /{sub("refs/heads/","",$2); print $2}')
 NOW=$(date +%s); MIN_AGE_DAYS=30
 # Branch names that CI workflows on the default branch mention (fail closed if unreadable).
-WF_TEXT=$(git -C "$r" ls-tree -r --name-only "origin/$DEFAULT" .github/workflows/ 2>/dev/null \
-  | while IFS= read -r f; do git -C "$r" show "origin/$DEFAULT:$f" || exit 1; done) \
+WF_TEXT=$(set -o pipefail; git -C "$r" ls-tree -r -z --name-only "origin/$DEFAULT" .github/workflows/ 2>/dev/null \
+  | while IFS= read -r -d '' f; do
+      case "$f" in *.yml|*.yaml) git -C "$r" show "origin/$DEFAULT:$f" || exit 1; printf '\n';; esac
+    done) \
   || { echo "SURFACE: cannot read workflows for $r, skipping"; continue; }
 git -C "$r" branch -r --merged "origin/$DEFAULT" --list 'origin/*' | grep -v ' -> ' | sed 's# *origin/##' \
   | grep -vxF "$DEFAULT" | grep -vE '^(backup/|sync-backup/)' \
@@ -245,7 +257,8 @@ Group by repo. Skip regenerable caches and build output. Skip files under linked
 
    Print what was unlinked. This is archive-then-unlink, not delete: the data lives on in the backup.
 4. **Never put deletion lifecycle rules on the backup location.** Step 9 treats "a verified copy exists in the backup" as proof that the local file may go. An age-based or count-based object-deletion rule on that bucket or share would turn "durable" into "gone" without anyone noticing. Check the backup location's lifecycle or retention settings when you adopt it and again whenever a sync reports a missing object, and never add a delete rule there. Repos with local-only data but no mapped backup location are reported `AT-RISK` and never reclaimed.
-5. **Order.** Run 9c only after 9b has made everything durable. Any file still reported as needing backup is local-only: upload it, then re-run to reclaim its disk.
+5. **Fail closed on unreadable or timed-out listings (`UNVERIFIABLE`).** If listing the backup bucket fails (expired auth, 403, timeout), mark every file in that repo `UNVERIFIABLE`, NEVER `BACKUP-NEEDED`, and never write a cleanup manifest or unlink anything. Confirm auth (plus ADC on cloud CLIs) before Step 9b/9c.
+6. **Order.** Run 9c only after 9b has made everything durable. Any file still reported as needing backup is local-only: upload it, then re-run to reclaim its disk.
 
 ## Running SYNC from a worktree session
 
@@ -329,7 +342,7 @@ Fix: re-run your MCP setup script.
 [ -f ~/.claude/settings.json ] && echo "settings.json: OK" || echo "settings.json: MISSING"
 grep -c "$HOME" ~/.claude/settings.json 2>/dev/null && echo "(paths reference the current home dir; they will not match another machine)"
 ```
-Confirm hooks referenced by settings exist and are executable, and that any scheduled jobs (launchd/systemd) that back them are installed and active on THIS machine.
+Confirm hooks referenced by settings exist and are executable, and that any scheduled jobs (launchd/systemd) that back them are installed and active on THIS machine. On a shared host, note that hook rollouts require the main checkout to be on `main` (and avoid rewriting shared `settings.json` while live sessions run unless diff-verified in a sandbox first). If your repo also uses a relative symlink such as `AGENTS.md -> .claude/CLAUDE.md`, verify it stays relative rather than broken by an absolute path.
 
 ## 2f. Plugins and project-level MCP
 
@@ -337,7 +350,7 @@ Compare installed plugins and marketplaces against your expected manifest. Audit
 
 ## 2g. Skill symlinks
 
-If your parent repo symlinks child-project skills into its own `.claude/skills/`, list broken symlinks (`find .claude/skills -xtype l`) and child skills that are not linked yet; re-run your skills setup script to repair.
+If your parent repo symlinks child-project skills into its own `.claude/skills/`, distinguish two cases: **keep** git-tracked links whose child repo simply isn't cloned on this machine (removing them dirties main), and safely remove untracked **dangling** or **hollow** links (targets missing a `SKILL.md`, e.g. leftover `__pycache__/` after a skill moved or renamed; check child `git log` for renames). Re-run your skills setup script to repair missing links.
 
 ## 2h. Gitignore audit
 
@@ -391,7 +404,7 @@ Several Linux accounts on one host each start with an empty `~/.claude`: no hook
 - **Set a git identity per account** (`git config --global user.name` / `user.email`). A new account has none, and every commit, including an auto-commit hook, fails without it.
 - **Do not commit a host-wide config snapshot from every account.** If your setup writes a per-hostname config backup that all accounts share, a fresh account's near-empty config can overwrite the committed snapshot. Commit it from exactly one account and `git checkout --` the others' diffs.
 - **Dry-run an installer before running it on a host with live sessions.** User-scope hook and settings changes reach running sessions mid-session. Run the installer against a copy of `~/.claude` in a sandbox `HOME`, diff the resulting `settings.json` against the live one, and run the real install only when the diff is exactly the intended change.
-- **Never restart or stop other accounts' long-running services from SYNC.** Record process ids before and after a run and report any change instead of restarting anything.
+- **Never restart or stop other accounts' long-running services from SYNC.** Record both wrapper and inner server process IDs before and after a run, and also check Remote Control binary vs installed CLI version drift read-only (`claude --version` vs running `/proc/<pid>/exe`). Report any drift or PID change instead of restarting units inside SYNC (route restarts to [`claude-vm-ops`](../claude-vm-ops/SKILL.md)).
 
 ---
 

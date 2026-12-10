@@ -3,6 +3,7 @@
 
     find_task.py --query "quarterly report"
     find_task.py --query "welcome email" --project <project_gid>
+    find_task.py --query-file <file>   (search text read from a UTF-8 file)
 
 Useful when the user asks for a task they can't remember the exact name of, or
 before creating a new task (to avoid duplicates). Results include a clickable
@@ -36,16 +37,31 @@ def exact_first(results, query):
     )
 
 
+def read_query_file(path):
+    """Return the search text in a UTF-8 file, with whitespace collapsed."""
+    try:
+        with open(path, encoding="utf-8-sig") as fh:
+            text = " ".join(fh.read().split())
+    except (OSError, UnicodeDecodeError) as exc:
+        sys.exit(f"nothing searched: could not read query file {path!r}: {exc}")
+    if not text:
+        sys.exit(f"nothing searched: query file {path!r} is empty")
+    return text
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__,
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--query", required=True)
+    q = p.add_mutually_exclusive_group(required=True)
+    q.add_argument("--query", help="Search text")
+    q.add_argument("--query-file", help="Read the search text from this UTF-8 file")
     p.add_argument("--project", help="Limit to a project GID (tasks in no project never match)")
     p.add_argument("--limit", type=int, default=MAX_LIMIT, help=f"Max hits (Asana cap {MAX_LIMIT})")
     p.add_argument("--workspace", help="Workspace GID to search (default: workspace_gid "
                    "in the config)")
     add_token_args(p)
     args = p.parse_args(argv)
+    query = read_query_file(args.query_file) if args.query_file is not None else args.query
     token_kwargs = token_request(args)
     workspace = require_workspace(args.workspace)
     limit = max(1, min(args.limit, MAX_LIMIT))
@@ -57,7 +73,7 @@ def main(argv=None):
                  f"{token_kwargs.get('secret_name', 'default')!r}: "
                  f"{(exc.stderr or '').strip() or exc}")
     params = {
-        "text": args.query,
+        "text": query,
         "limit": limit,
         "opt_fields": "name,gid,completed,projects.name,assignee.name",
     }
@@ -65,7 +81,7 @@ def main(argv=None):
         params["projects.any"] = args.project
 
     resp = request("GET", f"/workspaces/{workspace}/tasks/search", token, params=params)
-    results = exact_first(resp.get("data", []), args.query)
+    results = exact_first(resp.get("data", []), query)
     if not results:
         print("no matches (not proof of absence: see --help)")
         return

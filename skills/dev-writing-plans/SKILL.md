@@ -1,6 +1,6 @@
 ---
 name: dev-writing-plans
-description: "Turn a spec into a granular, dependency-ordered implementation plan with a file-structure map, right-sized tasks, verification criteria, risk/rollback flags, and checkpoints - then harden it with a review-swarm-until-consensus loop before any build. Use when the user says 'write plan', 'write a plan', 'document a plan', 'create a plan', 'make a plan', 'draft a plan', 'implementation plan', 'build plan', 'break this down', 'plan this', 'plan this out', 'task breakdown', 'how should we build this', 'plan the work', or after completing a dev-brainstorming session."
+description: "Turn a spec into a granular, dependency-ordered implementation plan with a file-structure map, right-sized tasks, verification criteria, risk/rollback flags, and checkpoints - then harden it with a review-swarm-until-consensus loop before any build. Triggers on: write plan, write a plan, implementation plan, build plan, plan this out."
 argument-hint: "[spec file path or feature description]"
 ---
 
@@ -10,30 +10,21 @@ Takes a spec (from `dev-brainstorming` or provided directly) and produces a gran
 
 > **Credit.** The task-template shape, the "Task Right-Sizing" rubric, and the file-structure-before-decomposition step in this skill are structurally derived from Jesse Vincent's [superpowers](https://github.com/obra/superpowers) `superpowers:writing-plans` skill (MIT licensed). See [THIRD_PARTY_NOTICES.md](../../THIRD_PARTY_NOTICES.md) for the full notice.
 
-## When to Use
+## When to use and inputs
 
-- After `dev-brainstorming` produces a spec.
-- The user has a clear idea of what to build and needs a step-by-step plan.
-- Before any non-trivial implementation (3+ files, new service, cross-project work).
-
-## Inputs
-
-One of:
-1. **Spec file** - a spec from `dev-brainstorming` (e.g. `docs/plans/YYYY-MM-DD-<topic>-spec.md`).
-2. **Inline description** - the user describes what to build.
-3. **Existing code** - the user points to code to refactor/extend.
-4. **Locked design artefact** - for a UI/visual feature, an interactive Claude Artifact mockup the user iterated on and locked during `dev-brainstorming`. Treat its URL as the design record: open it alongside any prose spec, and carry the URL into the plan and into any task whose Approach implements it.
-
-If no spec exists and the work is architectural, offer to run `dev-brainstorming` first.
+Use it after `dev-brainstorming` produces a spec, or when the user has a clear idea and needs a step-by-step plan before any non-trivial implementation (3+ files, a new service, cross-project work). The input is a spec file, an inline description, existing code to extend, or, for UI work, a locked design artefact (an interactive mockup URL: carry it into the plan and every task that implements it). If no spec exists and the work is architectural, offer `dev-brainstorming` first.
 
 ## Workflow
 
 ### Step 1: Understand the full picture
 
 1. **Read the spec** completely, if one exists.
-2. **Survey the codebase** - existing patterns and conventions, files to modify vs create, test patterns in use, the CI/CD + deploy process, related code that might be affected.
-3. **Check dependencies** - prerequisites, other PRs in flight, blocked tickets in your issue tracker.
-4. **Identify the critical path** - the minimum sequence that gets something working end to end.
+2. **Find any existing cross-repo or organization-wide standard first.** Before designing or planning a rule that applies across teams or repos (a time zone, a naming scheme, a currency, a house standard), search for one already decided: merged PRs, design docs, decision records, and project notes. Build on what exists and plan only its gaps; never write a competing plan. Also read any linked tracking task's comments and named branches: an earlier session may already have planned the same work.
+3. **Survey the codebase** - existing patterns and conventions, files to modify vs create, test patterns in use, the CI/CD + deploy process, related code that might be affected.
+   - **A plan from an older recommendations doc: survey `origin/main` for each item first.** Later PRs may already have shipped it. Plan only what is still open.
+4. **Check dependencies** - prerequisites, other PRs in flight, blocked tickets in your issue tracker.
+   - **Probe the constraints the plan will depend on, live and read-only.** When a task grants a role, creates a resource that another service must write to, or works as another OS or cloud account, check now: the org policy constraints that apply, the security-posture docs for that system, and whether this session can reach each account (`sudo -n -l`, an IAM read). Record each result in the plan's Prerequisites. A risk the plan names but never probes becomes a stop in the build.
+5. **Identify the critical path** - the minimum sequence that gets something working end to end.
 
 ### Step 2: File structure (define BEFORE decomposing)
 
@@ -45,7 +36,8 @@ Lay out the concrete file/module structure the plan will build, mapped to the sp
 - **Name the boundaries** - which unit owns which responsibility, and the interfaces between them. If a file would grow too large or take on two jobs, split it here, in the plan, not mid-build.
 - **New cloud resources: exact name and location.** List each new cloud resource the plan creates with its exact name and its region or location, checked against your project's naming conventions (co-locate with what it talks to, measured live). Names of many cloud resources cannot be changed later. `dev-auto-build` signs these off from the plan before its build loop, so a missing location here becomes a question there.
 - **Note shared/edited surfaces** - config, schema, routing, types - so their tasks can be ordered first and flagged for risk.
-- **Find every producer and consumer of a changed artefact.** When the plan changes something that is fetched, staged, cached, reported or put in a prompt (a file, a token, a path, a payload key), grep the repo for every place that writes or reads it - installers, cron wrappers, second code paths (a resume or wake prompt beside the spawn prompt), list and report tools, test fixtures - and put each one in the file list. Do not stop at the first module that obviously changes. A short read-only survey at planning time usually finds the second prompt, installer or cache key that the obvious change would have missed.
+- **Find every producer and consumer of a changed artefact.** When the plan changes something that is fetched, staged, cached, reported or put in a prompt (a file, a token, a path, a payload key), grep the repo for every place that writes or reads it - installers, cron wrappers, second code paths (a resume or wake prompt beside the spawn prompt), list and report tools, test fixtures - and put each one in the file list. Do not stop at the first module that obviously changes. A rule that many skills write out themselves is such an artefact: count its callers by reading each file's text, not by matching skill names.
+- **Before you call a route's check a gap, trace a real caller.** A backend check that looks too strict may never trip. Grep the frontend hooks and any other callers, and confirm that one reaches the route with the input that fails.
 
 Record this as a "File Structure" section in the plan.
 
@@ -54,6 +46,8 @@ Record this as a "File Structure" section in the plan.
 Break the work into tasks, ordered by dependency, grouped by layer not feature (foundations - data model, API - before features on top). Make verification (tests, smoke checks, integration) explicit tasks, not afterthoughts.
 
 **Plan the simplest thing that meets the spec.** The spec is the scope ceiling, not a launchpad: pick the fewest tasks and files that deliver it, and YAGNI anything the spec did not ask for - no speculative abstractions, no "we might also want" features, no hardening for a case the spec excludes. A plan is easier to overbuild than code, because adding a task costs a line here and a build session later. If a genuinely useful idea is out of scope, it goes in the plan's Non-goals section, not its Task List.
+
+**In a skill a person runs, simplify the steps that decide alone first.** Mark every step that decides or acts without the person confirming it (an automatic match, a silent clear, a tag added by itself) and check whether "show it and ask" does the job. When a build changes owner, list every gate the old owner held (a review, a sign-off) as an open decision to keep, move or drop; never leave one as a hidden default, and draft (do not send) a note to the old owner for any gate dropped.
 
 **Task right-sizing** - the rubric every task must pass:
 
@@ -86,17 +80,14 @@ For each task:
 
 ### Step 5: Write the plan document
 
-Create `docs/plans/YYYY-MM-DD-<descriptive-name>-plan.md`. **Confirm today's date from the environment first** (the `currentDate` context line, or `date +%F`); never infer it or copy a date from an example; use ISO `YYYY-MM-DD`. (This date discipline does not travel to subagents - restate it in any delegating prompt.) For child projects, use the same path relative to the child root. Create `docs/plans/` if needed.
+Create `docs/plans/YYYY-MM-DD-<descriptive-name>-plan.md`. **Confirm today's date from the environment first** (the `currentDate` context line, or `date +%F`); never infer it or copy a date from an example; use ISO `YYYY-MM-DD`. (This date discipline does not travel to subagents - restate it in any delegating prompt.) For child projects, use the same path relative to the child root. Create `docs/plans/` if needed. Copy any linked spec's tracking header if present.
 
 ```markdown
 # {Project/Feature Name} - Implementation Plan
 
-**Date**: {ISO YYYY-MM-DD, confirmed from the environment}
-**Spec**: {link to the spec file if one exists}
-**Design reference**: {locked design artefact URL, if one exists - reference it, don't re-describe it, in any task that implements it}
-**Target project**: {directory/repo}
-**Estimated total effort**: {S/M/L/XL}
-**Tasks**: {count}  |  **Checkpoints**: {count}
+**Date**: {ISO YYYY-MM-DD, confirmed from the environment}  |  **Spec**: {link, if one exists}  |  **Target project**: {directory/repo}
+**Design reference**: {locked design artefact URL, if any: reference it, don't re-describe it}
+**Estimated total effort**: {S/M/L/XL}  |  **Tasks**: {count}  |  **Checkpoints**: {count}
 
 ## Prerequisites
 - {what must be true before starting}
@@ -107,6 +98,10 @@ Create `docs/plans/YYYY-MM-DD-<descriptive-name>-plan.md`. **Confirm today's dat
 ## Non-goals / Out of scope
 - {what this plan explicitly does NOT do - carried from the spec's Out of Scope, plus anything reviewers or scouting raised that is deliberately deferred. This is the fence the build holds to: an item here is a Follow-up, never a task that quietly reappears.}
 
+## Decisions
+- Spec decisions: {their IDs or summaries - never duplicate full blocks}
+{any new plan-time decisions}
+
 ## Task List
 ### Task 1: {Title}
 ...
@@ -114,49 +109,41 @@ Create `docs/plans/YYYY-MM-DD-<descriptive-name>-plan.md`. **Confirm today's dat
 ...
 
 ## Execution Notes
-- {git strategy: branch name, commit cadence}
-- {deploy strategy: how and when}
-- {coordination: who/what to notify}
+- {git strategy: branch name, commit cadence; deploy line from the go table; who to notify}
 
 ## Definition of Done
 - {all task verifications pass; integration tests pass; deployed if applicable; manual checks}
 ```
 
-### Step 6: Review-swarm-until-consensus loop (the gate)
+### Step 6: Review until no must-fix defect is left
 
-A plan is not ready to build until the review panel (three external models plus a deep-reasoning fourth) finds no must-fix defect left in it. Do NOT hand off on a single pass. The gate is defect-free, not "everyone ran out of ideas" (see step 4).
+The plan is ready when the review panel finds no must-fix defect in it. The exit is no defects, not reviewers
+running out of ideas (a fresh model always finds one more thing to add).
 
-1. **Invoke the `review-swarm` skill in `plan` mode** on the plan file. It fans four independent models out in parallel and returns ONE synthesized, consensus-tagged findings table - no hand-rolled fan-out. Ask it: is the decomposition sound and correctly ordered; is any task mis-sized; is the file structure right; is any risk or dependency missing; is anything unbuildable as written; does each 'create' entry's Reuse check hold up against the real repo (grep it - an unverified or false reuse/new claim is a must-fix); and what in the plan goes beyond the spec or would block the user's normal path (`simplify`). Pass the spec's goal and Non-goals as THE ASK and NON-GOALS.
-2. **Fold MUST-FIX defects back INTO the plan** (the `review-swarm` must-fix rule: critical/high, or medium flagged by 2+ legs; everything else is advisory and goes in one line under Non-goals or Follow-ups), and apply `simplify` items that remove something outside the spec - a mis-sized or mis-ordered task, a missing risk/dependency, something unbuildable as written. Update tasks, file structure, ordering, risks. Do not argue findings in chat; fix the plan. A reviewer ENHANCEMENT (an extra feature, a speculative abstraction, "we could also") does NOT become a task - it goes in the plan's Non-goals section. Four models will always suggest more scope; the plan does not grow to absorb it.
-3. **Re-run `review-swarm`** on the updated plan.
-4. **Loop until no must-fix DEFECT remains** - the decomposition is sound, ordered, right-sized, and buildable as written. The exit is the absence of defects, NOT the reviewers running out of suggestions: "reviewers agree it is good" ratchets a plan bigger every cycle, because a fresh model always finds one more thing to add. Advisory enhancements do not hold the gate open. **Run this loop autonomously: fold the defects, re-run, repeat - the re-run IS the loop. Do NOT pause between cycles to ask the user whether to keep going.** `review-swarm` runs in gate mode here: it returns its table to you and does not hand the user a follow-up menu. The only thing that breaks the loop early is the bound in step 5, a genuine product / design decision, or an enhancement that would add new surface area beyond the spec (surface that as a scope decision).
-5. **Bound it:** if the plan is not converging after ~3 cycles, or two reviewers disagree irreconcilably on a real design point, STOP and surface it to the user (offer `review-debate` to litigate the specific dispute) rather than looping forever. **A single finding rejected twice escalates ahead of the cycle bound:** if the SAME finding (review-swarm already dedups and consensus-tags them) is rejected a second consecutive time - re-disputed after a fix, or disputed again with no fix - stop re-litigating it now, escalate it by name to the user, and record the ruling as a dated line in the Review History that later cycles and the build treat as settled. A reviewer reported unavailable (a model unfunded, a wedge) does not block the others; consensus is over the legs that ran, and say which.
-6. Record the review history (models run, what changed each cycle) in the plan.
+1. **Track each round against the budget (max 3 rounds)** in `<plan>-review-budget.md` beside the plan, not in the plan the legs read (`review-swarm`'s `review_budget.py init <file> --budget 3` when present). Run `review-swarm` in `plan` mode on the plan. Ask it: is the decomposition sound and ordered, any task mis-sized, the file structure right, any risk or dependency missing, anything unbuildable as written, does each "create" entry's Reuse check hold against the real repo (an unverified claim is a must-fix), and what goes beyond the spec (`simplify`). Pass the spec's goal and Non-goals as THE ASK and NON-GOALS.
+2. **Fold must-fix defects into the plan** (critical or high, or medium flagged by 2 or more legs) and apply `simplify` items; the rest is one line under Non-goals or Follow-ups. A reviewer enhancement (an extra feature, a speculative abstraction) never becomes a task. Fix the plan, do not argue in chat.
+3. **Re-run and repeat on your own**, without asking the user whether to continue. The loop ends at no must-fix defect, at the budget (3 rounds, a confirming pass included), or when two reviewers disagree irreconcilably on a real design point: then surface it (offer `review-debate`). A finding rejected twice in a row is escalated by name and recorded as a dated ruling in the Review History. An unavailable reviewer does not block the others; say which legs ran.
+4. Record the review history (legs run, what changed each cycle) and the **first draft's task count** in the plan.
 
-### Step 7: Executive summary, then hand straight off (no sign-off gate)
+### Step 7: Hand off with no plan approval
 
-The user does not read the full plan, and does not sign it off. When Step 6 reports the plan clean, post a SHORT executive summary - 3-6 bullets, nothing more:
+The plan is not signed off separately: the go table from `dev-brainstorming` already covered it. When Step 6 is clean, run the growth check and post a short summary (what gets built, task count and effort, critical path, any risk worth naming, the deploy line from the go table):
 
-- **What gets built** - one line.
-- **Tasks + effort** (count + S/M/L/XL) and the **critical path**.
-- **Asked vs planned** - one line: the spec's ask against the plan's task count and any new flag, mode, guard, script or dependency. Record the first draft's task count in the Review History. **If review cycles added tasks or new surface area beyond the first draft, STOP here and ask the user before hand-off** - this is the one approval a plan needs, and it must name the size ("go = build <N> tasks: ..."). Why: a small ask can become a very large plan through several review rounds, approved by a single "go".
-- **Any risk or rollback flag** worth naming.
-- **Deploy target** - prod on green, or push-ready (whatever was authorised at kickoff).
-- **Any decision the user still genuinely owns** - only a real product / design / trust call, never "may I proceed?".
+```bash
+python3 "${CLAUDE_SKILL_DIR}/scripts/plan_growth_check.py" <plan> --first-draft-tasks N --baseline <first-draft copy> --rounds M
+```
 
-**Output style.** Write the summary with the `exec-summary` skill if you have it, using the five bullets above as its sections; otherwise write them in the reader's active output style, defaulting to short sentences and plain words. The hand-off below stays as it is: do not add an approval question, except the scope-growth stop in the "Asked vs planned" bullet.
+N is the task count the go named, or the first draft's when it named none. Keep a copy of the first draft (`cp <plan> <plan>.first-draft` before the first review) for `--baseline`.
 
-Then hand straight off to the build pathway - do NOT wait for approval. A review-swarm-clean plan flows on its own: **`dev-auto-build`** for a plan-driven / multi-phase build (the autonomous engine - pass the kickoff deploy authorisation straight through to it), **`dev-quick-build`** for a small single-session feature. The summary is a fly-by so the user can interject if something is wrong; silence is not a gate. Only two things stop the hand-off: review grew the plan beyond its first draft (the "Asked vs planned" bullet), or a genuine decision surfaced in the last bullet - never a request for permission to build.
+- **Exit 0:** hand straight off, no question: `dev-auto-build` for a plan-driven or multi-phase build (pass the deploy line from the go table), `dev-quick-build` for a small single-session feature.
+- **Exit 3 (the plan grew):** show the go line it prints as a new go table (`go-request`; the added tasks, flags, scripts, and dependencies on their own rows) and wait. This is the one re-ask a plan has.
+- **No go table exists in this run** (the plan was asked for directly): show the same table once, before the hand-off, as this run's single go.
+
+If handing off to a separate parallel session, ask the user first before starting the new session, and pass the plan and deploy line in its brief (no new build sign-off needed).
 
 ## Rules
 
-- Plans follow the project's existing conventions - read its CLAUDE.md (or equivalent) and existing patterns first.
-- Every task has a verification step. "Trust me it works" is not verification.
-- Don't over-decompose simple work; don't under-decompose complex work (see the right-sizing rubric).
-- The spec is the scope ceiling. Plan the simplest set of tasks that meets it; put anything beyond it in Non-goals, not the Task List. The review loop (Step 6) fixes defects, it does not grow the plan.
-- The plan is a living document - `dev-auto-build` updates it as tasks complete.
-- Include the git workflow: branch name, commit strategy, when to push.
-- If the plan exceeds 20 tasks, split into phases with separate plans.
-- Reference file paths relative to the target project root, not a parent orchestrator repo.
-- The review-swarm loop (Step 6) is a gate, not a formality - the plan does not leave this skill until no must-fix defect remains (not until every reviewer agrees).
-- **Refuse by default only where it is earned.** In the thing you build (not the deploy and CI gates, which still abort), a refusal, a typed confirmation token, or a "stop until a named person confirms" step belongs only on an action that is irreversible and destructive, or that moves money with no human in the loop. Everywhere else: warn, log, and continue. A human-in-the-loop skill trusts the human - the user's "go" approves the action, including a money action or a customer send; do not add a second confirmation word. An UNKNOWN answer is a warning to show, not a reason to refuse. Fail-closed defaults built into ops tools block normal work and have to be loosened later.
+- Follow the project's conventions (read CLAUDE.md and existing patterns first). Every task has a verification step.
+- The spec is the scope ceiling: plan the simplest tasks that meet it, put the rest in Non-goals. Review fixes defects, it does not grow the plan.
+- The plan is a living document that `dev-auto-build` updates. Include the git workflow (branch, commits, when to push). Over 20 tasks: split into phases with separate plans. File paths are relative to the target project root.
+- **Refuse by default only where it is earned.** In the thing you build (not the deploy and CI gates, which still abort), a refusal or typed confirmation belongs only on an irreversible destructive action or a money move with no human in the loop. Elsewhere warn, log, and continue; the owner's go approves the action, and an UNKNOWN answer is a warning, not a refusal.

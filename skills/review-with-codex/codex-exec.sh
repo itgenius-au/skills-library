@@ -35,15 +35,16 @@
 #   NB: with `--`, quote the PROMPT as a single argument.
 #
 # Env: CODEX_BIN overrides the `codex` binary (used by the test harness). CODEX_REVIEW_MODEL changes the
-#      default model pin (an explicit --model still wins).
+#      default model pin (an explicit --model still wins). CODEX_FALLBACK_MODEL sets the fallback hint.
 #
 # Exit codes: codex's own rc on completion; 124 if killed by the watchdog/timeout; 2 on bad args.
 
 set -uo pipefail
 
 CODEX_BIN="${CODEX_BIN:-codex}"
-# The only place a model name is set. SKILL.md says "the default model".
+# The only place model names are set. SKILL.md says "the default model".
 MODEL="${CODEX_REVIEW_MODEL:-gpt-6-astra}"
+FALLBACK_MODEL="${CODEX_FALLBACK_MODEL:-gpt-5.6-sol}"
 EFFORT="xhigh"
 MODE="review"
 DIR="."
@@ -145,8 +146,8 @@ set +m
 WAITED=0
 STATE="ok"   # ok | wedged | timeout
 while kill -0 "$PID" 2>/dev/null; do
-  sleep 3
-  WAITED=$((WAITED + 3))
+  sleep 1
+  WAITED=$((WAITED + 1))
   # If it exited during the sleep, stop watching and let `wait` collect the real rc
   # (prevents a false 'wedged' on a fast no-output exit).
   kill -0 "$PID" 2>/dev/null || break
@@ -172,4 +173,7 @@ fi
 wait "$PID"; rc=$?
 PID=""          # reaped - don't let the EXIT trap kill an unrelated reused pid
 cat "$OUT"
+if [ "$rc" -ne 0 ] && grep -q "not supported when using Codex with a ChatGPT account" "$OUT"; then
+  echo "::CODEX-MODEL-UNSUPPORTED:: $MODEL is not available on this ChatGPT account. Re-run with --model $FALLBACK_MODEL (snapshot-review.sh takes --model too)." >&2
+fi
 exit "$rc"

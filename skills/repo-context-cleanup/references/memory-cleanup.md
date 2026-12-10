@@ -94,7 +94,7 @@ The core principle: **low recent relevance is not a reason to retire.** Rarely-f
 
 **Compress in place** when a file is mostly stale but holds one live item. A long reference (say, a paused project's full inventory) that still carries a standing action (a key to rotate, an open todo) does not have to go: rewrite it down to the live items plus a one-line "full detail in git history", and keep the now-short file.
 
-**Relocate project- or person-specific knowledge to where it belongs.** If a memory is really one project's operational knowledge (architecture, infra, a project gotcha) or anything personal and sensitive (finances, legal, private entities), move it OUT of a shared/general store: write the content to that project's own docs (or a private store), leave a pointer, then drop the index line and the file. For content that is mostly project-specific but carries a few genuinely cross-cutting facts (an account id, an auth pattern), leave a **slim stub** with just those plus a pointer.
+**Relocate project- or person-specific knowledge to where it belongs.** If a memory is really one project's operational knowledge (architecture, infra, a project gotcha) or anything personal and sensitive (finances, legal, private entities), move it OUT of a shared/general store: write the content to that project's own docs (or a private store), then drop the index line and the file. The default is a clean move with no pointer stub: check the new copy line by line first, so nothing is lost. Keep a slim file only for content that is private to the person (an account id, an approval, a personal preference).
 
 **Retire means archive or relocate, never silent-delete.** A retired entry has two homes: (a) relocate it to the project's docs when that project's future sessions need the knowledge; (b) archive it (e.g. move it to an `archive/` dir under version control) for completed project logs and superseded duplicates whose only value is the record. Either way the mechanics are the same: move the file (do not `rm` it), remove its auto-memory symlink if any, and drop its index line. Git history is the backup, so archiving inside one repo in one commit beats scattering deletes.
 
@@ -112,6 +112,18 @@ for f in "$REPO"/{feedback,project}_*.md; do grep -LE '^\*\*Why(:\*\*|\*\*:)' "$
 
 **Verify before you enshrine, not just before you delete.** When consolidating or writing new content (especially anything a subagent generated), spot-check the named ids, secrets, and files against source before committing. A consolidated doc full of plausible-looking ids is worthless if one is invented.
 
+## Moving memories into a shared home at scale
+
+Use this when you move many private notes (a hundred or more) into shared docs so the private copy can be retired:
+
+1. **Run two passes.** A first pass may classify by headings and greps. Treat its "already covered" and "no shared copy" verdicts as hypotheses. The second pass is strict: read the whole memory and the whole shared entry, and split what the shared copy lacks into SHAREABLE, PRIVATE, NARRATIVE and STALE. Give each file one verdict: RETIRE, TOPUP (retire after the top-up lands), SLIM (private residue stays), KEEP or CONFLICT. A worker may not say RETIRE without reading the shared entry in full.
+2. **Ask for a fixed report block, and read the reports by script.** Per file: `### <file>`, `verdict:`, and the residue lists with a destination file for each bullet. Group the SHAREABLE bullets by destination file and give each destination file to exactly one writer, so parallel writers never touch the same file.
+3. **Copy from the memory file, not the paraphrase.** Writers copy commands, ids and error strings from the memory file itself, never from the verifier's summary. They skip anything marked stale, conflicting or unverified.
+4. **Retire only after the top-up is merged.** Retire a memory only when every shareable bullet is reported APPLIED or ALREADY THERE and the PR that carries it is merged. Hold files with a skipped bullet or an unresolved conflict for the next pass.
+5. **Clear references before archiving.** Grep the whole repo outside the memory folder for the file's stem (docs, `CLAUDE.md`, skills, script comments) and repoint or remove each hit in the same PR. Then `git mv` the file to the archive folder and drop its index line.
+6. **Slim a big reference file one section at a time.** Every section gets a verdict before anything is cut: SHARED (with the evidence path), PRIVATE, UNSHARED (kept under "Not yet in a shared home") or STALE. If a pass dropped sections without a verdict, restore the file from `origin/main` and redo it.
+7. **Prove a tidy or move lost nothing.** Compare the words and the backticked tokens before and after, and the entry counts. After the merge, grep `origin/main` for one distinctive phrase per moved item. A line with an odd number of backticks gives a false hit in the token check.
+
 ## Phase 3 - Verify layout
 
 For every entry in `MEMORY.md`, confirm the file it points to exists and is readable (the broken-link check in Phase 1).
@@ -127,7 +139,7 @@ Common fixes: a symlink pointing at a moved file, relink it (to an **absolute** 
 
 ## Phase 4 - Tidy the index
 
-Keep `MEMORY.md` under its size budget (tens of KB; `wc -c` it). Past the harness limit it **truncates** and tail entries silently stop loading, so the constraint is **200 lines OR the byte budget (tens of KB), whichever comes first** - watch both. The usual cause of going over is not too many entries but **fat entries** that grew into mini-essays duplicating the topic file. One line per entry: `- [Title](file.md) - one-line hook`.
+Keep `MEMORY.md` under its size budget (tens of KB; `wc -c` it). Past the harness limit it **truncates** and tail entries silently stop loading, so the constraint is **200 lines OR the byte budget (tens of KB), whichever comes first** - watch both. The usual cause of going over is not too many entries but **fat entries** that grew into mini-essays duplicating the topic file. One line per entry: `- [Title](<topic-file>) - one-line hook`, where `<topic-file>` is the topic file's name.
 
 **The budget lever is the index lines, not the topic files.** The index loads every turn; topic files load on demand. Trimming a fat *topic file* helps recall quality but frees no index budget - only shortening or removing *index lines* does.
 

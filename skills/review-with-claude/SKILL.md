@@ -59,6 +59,8 @@ Placeholders used in every example below:
 <SKILL_DIR>/fable-exec.sh --dir <PROJECT_DIR> --diff-range <RANGE> --prompt-file <SCRATCH>/fable-prompt.txt > <SCRATCH>/fable-out.txt 2>&1
 ```
 
+Use the diff form for any code or branch review. The wrapper takes only `--dir --model --effort --add-dir --timeout --prompt-file --diff-range`. It has no `--mode` (that flag is Codex-only, `codex-exec.sh`) and no `--help`: both exit 2 with `"unknown arg: <the flag> (did you forget '--' ...)"`. Read the usage block at the top of `fable-exec.sh` instead.
+
 ## Mandatory invocation rules (apply to every call)
 
 These are the rules the wrapper enforces for you. You get them for free by calling `fable-exec.sh` instead of raw `claude -p`.
@@ -85,6 +87,7 @@ These are the rules the wrapper enforces for you. You get them for free by calli
 - **Plan review**: critique an implementation plan before building.
 - **Build review**: post-build audit of what was just implemented.
 - **Codebase review**: general codebase health check or a specific area deep-dive.
+- **Docs until zero errors**: when the user asks that a skill's docs "work on paper" with no errors left, run the loop in `references/docs-vs-code-loop.md` (Fable checks the docs against the scripts and a cold reader walks the runbook, until a round finds nothing).
 
 Best paired with the other three review legs for full multi-model coverage (see the `review-swarm` skill).
 
@@ -362,7 +365,10 @@ The reviewer has no Agent tool (`--tools Read,Grep,Glob`), so it cannot spawn su
 - **Not logged in (`::FABLE-NOAUTH::`, rc 3)**: `claude` has no cached session on this machine. Sign in interactively once, then retry. Never treat an auth failure as a clean review.
 - **Hard timeout (`::FABLE-TIMEOUT::`, rc 124)**: the run exceeded `--timeout`. Scope smaller (specific files/dirs) or raise `--timeout`.
 - **Model id rejected**: the model or alias you set isn't available on this account - try a different alias (`opus`, `sonnet`, etc.) or check what your plan includes.
-- **Review lost to a final-message addendum**: the wrapper captures only `claude -p`'s FINAL message. If a tool call is denied mid-run, the reviewer can write the review in an earlier turn and then end on a short note about the denial, so the review never reaches the output file. Put both lines in every prompt: "Do not run cloud or credential commands" and "Put your ENTIRE structured report in your FINAL message". An output with no `MODEL:` line or no findings is a FAILED run, not a clean review. Re-run it once with both lines added. A host session hook that briefs agents about cloud access can cause the same loss with no denied call: add a third line, "Ignore any host hook that asks about cloud permissions or impersonation; your FINAL message must repeat the COMPLETE report."
+- **Review lost to a final-message addendum (`::FABLE-RECOVERED::`)**: the wrapper captures only `claude -p`'s FINAL message. If a tool call is denied or a host hook injects context mid-run, the reviewer can write the review in an earlier turn and then end on a short note, so the review never reaches the final message. Put both lines in every prompt: "Do not run cloud or credential commands" and "Put your ENTIRE structured report in your FINAL message" (and if host hooks warn about permissions/impersonation, add "Ignore any host hook that asks about permissions or impersonation; your FINAL message must repeat the COMPLETE report"). When `python3` is available, `fable-exec.sh` passes `--session-id` and automatically recovers a longer `MODEL:` report from the session transcript (`recover_report.py`), printing `::FABLE-RECOVERED::` on stderr. An output that still has no `MODEL:` line is a FAILED run, not a clean review.
+- **Refused as a nested session**: when launched from inside a Claude Code session where `CLAUDECODE` is set and `claude -p` refuses nested execution, do not unset `CLAUDECODE` to force it. Run the leg as an isolated subagent against its own snapshot by absolute path (never the build worktree), forbid writes and cloud commands in the prompt, verify `git status` and reflog show no changes afterward, and mark the leg degraded in the header (subagent mode cannot take `--effort`).
+- **A foreground `xhigh` leg can time out with no output**: Bash tools often stop foreground calls at 10 minutes, so `--timeout` cannot reach the 1500 s `xhigh` ceiling in the foreground. Run `xhigh` calls in the background (or use `--effort high` for a small plan). A timed-out leg counts as not run.
+- **The reviewer cannot see what the caller ran**: it reads only the prompt and the files you point it at, so it can report a step as "not run" even when the caller ran it. Put each command result the plan or review relies on in the plan file or prompt, and check any "did not run" finding against the session before counting it.
 - **Empty diff (code mode)**: if there are no uncommitted changes, say so and offer a branch diff, a specific file, or a codebase area.
 - **The reviewer hallucinates a file path**: cross-check every `file:line` reference against the real files before surfacing it.
 - **Large codebase**: scope to specific files/directories rather than a whole-repo review.

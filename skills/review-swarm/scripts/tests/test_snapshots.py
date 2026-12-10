@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import os
 import re
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -46,10 +47,10 @@ def repo(tmp_path):
     return work, sha1, sha2
 
 
-def snapshots(repo_dir: Path, slug: str, sha: str, scratch: Path, *legs: str):
+def snapshots(repo_dir: Path, slug: str, sha: str, scratch: Path, *legs: str, env=None, cwd=None):
     return subprocess.run(
         ["bash", str(SCRIPT), str(repo_dir), slug, sha, str(scratch), *legs],
-        capture_output=True, text=True, env=GIT_ENV,
+        capture_output=True, text=True, env=env or GIT_ENV, cwd=cwd,
     )
 
 
@@ -74,6 +75,57 @@ def test_moves_existing_snapshots_to_the_next_checkpoint(repo, tmp_path):
     scratch = tmp_path / "scratch"
     assert snapshots(work, "demo", sha1, scratch).returncode == 0
     result = snapshots(work, "demo", sha2, scratch)
+    assert result.returncode == 0, result.stderr
+    for leg in ("codex", "gemini", "fable"):
+        assert git(snap_path(work, "demo", leg), "rev-parse", "HEAD") == sha2
+
+
+def test_works_from_a_linked_worktree(repo, tmp_path):
+    """Panels run from a worktree print an absolute common dir (`C:/...` on Windows).
+    The second run compares the snapshots' common dirs again."""
+    work, sha1, sha2 = repo
+    linked = tmp_path / "linked"
+    git(work, "worktree", "add", "-q", "--detach", str(linked), sha2)
+    scratch = tmp_path / "scratch"
+    result = snapshots(linked, "demo", sha1, scratch)
+    assert result.returncode == 0, result.stderr
+    result = snapshots(linked, "demo", sha2, scratch)
+    assert result.returncode == 0, result.stderr
+    for leg in ("codex", "gemini", "fable"):
+        assert git(snap_path(linked, "demo", leg), "rev-parse", "HEAD") == sha2
+
+
+@pytest.mark.skipif(os.name == "nt", reason="needs a symlink named C:; the linked-worktree test covers real Windows git")
+def test_accepts_a_drive_letter_common_dir(repo, tmp_path):
+    """Git for Windows prints an absolute common dir as `C:/...`, which the script once took for a
+    relative path. A git shim gives that shape on any OS, and a `C:` link to / in the working
+    folder lets it resolve, so Linux CI guards the Windows fix."""
+    work, sha1, sha2 = repo
+    real_git = shutil.which("git")
+    shim_dir = tmp_path / "bin"
+    shim_dir.mkdir()
+    shim = shim_dir / "git"
+    shim.write_text(
+        "#!/usr/bin/env bash\n"
+        'if [ "${1:-}" = -C ] && [ "${3:-}" = rev-parse ] && [ "${4:-}" = --git-common-dir ]; then\n'
+        f'  d=$("{real_git}" "$@") || exit $?\n'
+        '  case "$d" in /*) ;; *) d="$2/$d" ;; esac\n'
+        '  d=$(cd "$d" && pwd -P) || exit 1\n'
+        "  printf 'C:%s\\n' \"$d\"\n"
+        "  exit 0\n"
+        "fi\n"
+        f'exec "{real_git}" "$@"\n',
+        encoding="utf-8",
+    )
+    shim.chmod(0o755)
+    cwd = tmp_path / "cwd"
+    cwd.mkdir()
+    (cwd / "C:").symlink_to("/")
+    env = {**GIT_ENV, "PATH": f"{shim_dir}{os.pathsep}{os.environ['PATH']}"}
+    scratch = tmp_path / "scratch"
+    result = snapshots(work, "demo", sha1, scratch, env=env, cwd=cwd)
+    assert result.returncode == 0, result.stderr
+    result = snapshots(work, "demo", sha2, scratch, env=env, cwd=cwd)
     assert result.returncode == 0, result.stderr
     for leg in ("codex", "gemini", "fable"):
         assert git(snap_path(work, "demo", leg), "rev-parse", "HEAD") == sha2

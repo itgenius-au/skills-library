@@ -41,7 +41,10 @@ TASK_FIELDS = (
     "memberships.project.name,memberships.section.name,followers.name,"
     "custom_fields.name,custom_fields.display_value"
 )
-PARENT_FIELDS = "name,html_notes,assignee.name,completed,parent.gid,parent.name"
+PARENT_FIELDS = "name,parent.gid,parent.name"
+PARENT_NOTES_FIELDS = PARENT_FIELDS + ",assignee.name,completed,html_notes"
+PARENT_NOTES_HINT = ("(parent details and notes not shown: a parent can be private; "
+                     "check first, then pass --parent-notes to include them)")
 STORY_FIELDS = "created_at,created_by.name,type,resource_subtype,html_text,text"
 SUBTASK_FIELDS = "name,completed,assignee.name"
 MAX_PARENT_HOPS = 25  # Asana nests subtasks at most a few levels; this only stops a loop
@@ -64,8 +67,13 @@ def get_all(path, token, fields):
         params["offset"] = next_page["offset"]
 
 
-def parent_chain(task, token):
-    """Parents from the direct parent up to the root. Stops on a repeated gid."""
+def parent_chain(task, token, with_notes=False):
+    """Parents from the direct parent up to the root. Stops on a repeated gid.
+
+    Details and notes (assignee, completed, html_notes) are requested and kept only with
+    with_notes: a parent can be private.
+    """
+    fields = PARENT_NOTES_FIELDS if with_notes else PARENT_FIELDS
     chain, seen = [], {task.get("gid")}
     parent = task.get("parent")
     while parent and parent.get("gid") and len(chain) < MAX_PARENT_HOPS:
@@ -73,13 +81,16 @@ def parent_chain(task, token):
             break
         seen.add(parent["gid"])
         try:
-            row = get_task(parent["gid"], token, PARENT_FIELDS)
+            row = get_task(parent["gid"], token, fields)
         except urllib.error.HTTPError as exc:
             # The task itself was readable; a parent in a project this token cannot see
             # should not hide it. Record the gap and stop walking.
             chain.append({"gid": parent["gid"], "name": parent.get("name"),
                           "unreadable": f"HTTP {exc.code}"})
             break
+        if not with_notes:
+            for key in ("html_notes", "assignee", "completed"):
+                row.pop(key, None)
         row.setdefault("gid", parent["gid"])
         chain.append(row)
         parent = row.get("parent")
@@ -170,6 +181,9 @@ def main(argv=None):
                    help="Subtask levels to read in full (default 1; 0 lists subtasks only)")
     p.add_argument("--comments-only", action="store_true",
                    help="Leave out system stories (assignments, moves, field changes)")
+    p.add_argument("--parent-notes", action="store_true",
+                   help="Also print each parent's notes (html_notes); off by default because "
+                        "a parent can be private")
     p.add_argument("--json", action="store_true", help="Print one JSON document")
     add_token_args(p)
     args = p.parse_args(argv)
@@ -190,7 +204,7 @@ def main(argv=None):
 
     try:
         node = collect(gid, token, args.depth, args.comments_only)
-        parents = parent_chain(node["task"], token)
+        parents = parent_chain(node["task"], token, args.parent_notes)
     except urllib.error.HTTPError as exc:
         path = failed_path(exc) or f"/tasks/{gid}"
         hint = ""
@@ -217,10 +231,15 @@ def main(argv=None):
             print(f"url: {task_url(par.get('gid'))} | cannot read ({par['unreadable']}): "
                   "this token cannot see it, so the chain stops here")
             continue
-        print(f"url: {task_url(par.get('gid'))} | assignee: {_name(par.get('assignee'))}"
-              f" | completed: {bool(par.get('completed'))}")
-        print("notes:")
-        print(par.get("html_notes") or "<body></body>")
+        if args.parent_notes:
+            print(f"url: {task_url(par.get('gid'))} | assignee: {_name(par.get('assignee'))}"
+                  f" | completed: {bool(par.get('completed'))}")
+            print("notes:")
+            print(par.get("html_notes") or "<body></body>")
+        else:
+            print(f"url: {task_url(par.get('gid'))}")
+    if not args.parent_notes and any(not par.get("unreadable") for par in parents):
+        print(PARENT_NOTES_HINT)
     print_task(node, args.comments_only)
 
 

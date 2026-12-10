@@ -30,7 +30,7 @@ pick() {
 }
 if [ "${1}" = pr ]; then
   if [ -n "${FAKE_NET_PR:-}" ] && [ "$(grep -c '^pr view' "$FAKE_LOG")" -le "$FAKE_NET_PR" ]; then
-    if [ -n "${FAKE_NET_MSG:-}" ]; then printf '%b\n' "$FAKE_NET_MSG" >&2; else echo 'Post "https://api.github.com/graphql": dial tcp 192.0.2.1:443: i/o timeout' >&2; fi
+    if [ -n "${FAKE_NET_MSG:-}" ]; then printf '%b\n' "$FAKE_NET_MSG" >&2; else echo 'Post "https://api.github.com/graphql": dial tcp 127.0.0.1:443: i/o timeout' >&2; fi
     exit 1
   fi
   [ "${FAKE_FAIL:-}" = pr ] && { echo "HTTP 404: Not Found" >&2; exit 1; }
@@ -49,8 +49,14 @@ case "${2}" in
   */actions/workflows*)
     [ "${FAKE_WORKFLOWS:-0}" = fail ] && exit 1
     printf '{"workflows":[{"state":"active","path":"dynamic/dependabot/dependabot-updates"}'
-    for _ in $(seq 1 "${FAKE_WORKFLOWS:-0}"); do printf ',{"state":"active","path":".github/workflows/ci.yml"}'; done
+    for ((i = 0; i < ${FAKE_WORKFLOWS:-0}; i++)); do printf ',{"state":"active","path":".github/workflows/ci.yml"}'; done
     printf ']}\n' ;;
+  */pulls/*/reviews*)
+    [ "${FAKE_FAIL:-}" = reviews ] && { echo "HTTP 403: Forbidden" >&2; exit 1; }
+    printf '%s\n' "${FAKE_REVIEWS:-[]}" ;;
+  */pulls/*/comments*)
+    [ "${FAKE_FAIL:-}" = comments ] && { echo "HTTP 403: Forbidden" >&2; exit 1; }
+    printf '%s\n' "${FAKE_COMMENTS:-[]}" ;;
   */branches/*)
     if [ -n "${FAKE_BRANCH:-}" ]; then printf '%s\n' "$FAKE_BRANCH"; else echo '{"protection":{"enabled":false}}'; fi ;;
 esac
@@ -69,12 +75,14 @@ queued='{"__typename":"CheckRun","name":"deploy","status":"QUEUED","conclusion":
 fixture green "$(prj CLEAN "$ok")"
 fixture green_new_head "$(prj CLEAN "$ok" bbb222)"
 fixture green_plus_queued "$(prj BLOCKED "$ok,$queued")"
-fixture cancelled "$(prj UNKNOWN '{"__typename":"CheckRun","completedAt":"2026-01-02T10:15:00Z","conclusion":"CANCELLED","detailsUrl":"https://github.com/example/repo/actions/runs/1111111111/job/2222222222","name":"ci","startedAt":"2026-01-02T10:00:00Z","status":"COMPLETED","workflowName":"ci"}')"
+fixture cancelled "$(prj UNKNOWN '{"__typename":"CheckRun","completedAt":"2026-10-05T21:24:10Z","conclusion":"CANCELLED","detailsUrl":"https://github.com/example/repo/actions/runs/37374092699/job/111978147552","name":"plugin-checks","startedAt":"2026-10-05T21:09:09Z","status":"COMPLETED","workflowName":"plugin-checks"}')"
 fixture failed "$(prj BLOCKED "$ok"',{"__typename":"CheckRun","name":"tests","status":"COMPLETED","conclusion":"FAILURE"}')"
 fixture skipped "$(prj BLOCKED '{"__typename":"CheckRun","name":"tests","status":"COMPLETED","conclusion":"SKIPPED"}')"
 fixture pending "$(prj BLOCKED "$queued")"
-review_neutral='{"__typename":"CheckRun","name":"Optional Review Bot","status":"COMPLETED","conclusion":"NEUTRAL","detailsUrl":"https://example.test/run/2"}'
+review_neutral='{"__typename":"CheckRun","name":"Claude Code Review","status":"COMPLETED","conclusion":"NEUTRAL","detailsUrl":"https://example.test/run/2"}'
 fixture green_plus_neutral "$(prj CLEAN "$ok,$review_neutral")"
+other_neutral='{"__typename":"CheckRun","name":"Some Other Bot","status":"COMPLETED","conclusion":"NEUTRAL","detailsUrl":"https://example.test/run/3"}'
+fixture green_plus_other_neutral "$(prj CLEAN "$ok,$other_neutral")"
 fixture neutral_only "$(prj CLEAN "$review_neutral")"
 fixture failed_while_pending "$(prj BLOCKED '{"__typename":"CheckRun","name":"lint","status":"COMPLETED","conclusion":"FAILURE"},'"$queued")"
 fixture none "$(prj CLEAN '')"
@@ -126,29 +134,151 @@ expect_logged() {
 }
 
 check "all checks succeeded" 0 "GREEN" "green" 12
-expect_stdout aaa111
-check "cancelled check is red (gh exits 0 here)" 1 "ci: CANCELLED" "cancelled" 12
+expect_stdout "aaa111"
+
+# The Windows Store stub first on PATH (python3 and python in a WindowsApps folder): the gate
+# still reads green, on the real Python later on PATH (seen 2026-11-26: it said "not green").
+mkdir -p "$WORK/Microsoft/WindowsApps"
+for n in python3 python; do
+  printf '#!/bin/sh\necho "Python was not found" >&2\nexit 49\n' > "$WORK/Microsoft/WindowsApps/$n"
+done
+chmod +x "$WORK/Microsoft/WindowsApps/python3" "$WORK/Microsoft/WindowsApps/python"
+PYTHON_BIN="" PATH="$WORK/Microsoft/WindowsApps:$PATH" check "the Store stub first on PATH still reads green" 0 "GREEN" "green" 12
+expect_stdout "aaa111"
+
+# A skipped Claude review adds a note on stderr, and never changes the gate's answer.
+expect_no_note() {
+  if grep -qF 'NOTE: the latest Claude review was skipped' "$WORK/stderr"; then
+    printf 'FAIL %s: unexpected NOTE\n' "${1}"
+    failures=$((failures + 1))
+  fi
+}
+skip_review='{"user":{"login":"claude[bot]"},"body":"\u26a0\ufe0f **Code review skipped** \u2014 your organization has no extra usage available"}'
+real_review='{"user":{"login":"claude[bot]"},"body":"Code review found no issues"}'
+FAKE_REVIEWS="[$skip_review]" check "a skipped Claude review gives a NOTE" 0 "NOTE: the latest Claude review was skipped" "green" 12
+expect_stdout "aaa111"
+FAKE_REVIEWS="[${skip_review/claude\[bot\]/claude}]" check "the plain claude login also gives a NOTE" 0 "NOTE: the latest Claude review was skipped" "green" 12
+expect_stdout "aaa111"
+FAKE_REVIEWS="[${skip_review/claude\[bot\]/claude-smith}]" check "another login gives no NOTE" 0 "GREEN" "green" 12
+expect_no_note "another login"
+expect_stdout "aaa111"
+FAKE_REVIEWS='{"message":"Not Found"}' check "a non-list response gives no NOTE" 0 "GREEN" "green" 12
+expect_no_note "a non-list response"
+expect_stdout "aaa111"
+FAKE_REVIEWS="[$skip_review,$real_review]" check "a later real review clears the NOTE" 0 "GREEN" "green" 12
+expect_no_note "a later real review"
+expect_stdout "aaa111"
+FAKE_REVIEWS="[]" check "no reviews gives no NOTE" 0 "GREEN" "green" 12
+expect_no_note "no reviews"
+expect_stdout "aaa111"
+FAKE_FAIL="reviews" check "a failed review read keeps the gate green" 0 "GREEN" "green" 12
+expect_no_note "a failed review read"
+expect_stdout "aaa111"
+check "cancelled check is red (gh exits 0 here)" 1 "plugin-checks: CANCELLED" "cancelled" 12
 check "cancelled check names the re-run" 1 "gh run rerun" "cancelled" 12
 check "one failure among successes" 1 "tests: FAILURE" "failed" 12
 check "skipped-only is not green" 1 "tests: SKIPPED" "skipped" 12
 check "an optional NEUTRAL check counts as passed" 0 "not a required check, counted as passed" "green_plus_neutral" 12
 expect_stdout aaa111
-FAKE_RULES='[{"type":"required_status_checks","parameters":{"required_status_checks":[{"context":"Optional Review Bot"}]}}]' \
-  check "a required NEUTRAL check is red" 1 "Optional Review Bot: NEUTRAL" "green_plus_neutral" 12
-FAKE_BRANCH='{"protection":{"enabled":true,"required_status_checks":{"contexts":["Optional Review Bot"],"checks":[]}}}' \
-  check "a required NEUTRAL check (classic protection) is red" 1 "Optional Review Bot: NEUTRAL" "green_plus_neutral" 12
+FAKE_RULES='[{"type":"required_status_checks","parameters":{"required_status_checks":[{"context":"Claude Code Review"}]}}]' \
+  check "a required NEUTRAL check is red" 1 "Claude Code Review: NEUTRAL" "green_plus_neutral" 12
+FAKE_BRANCH='{"protection":{"enabled":true,"required_status_checks":{"contexts":["Claude Code Review"],"checks":[]}}}' \
+  check "a required NEUTRAL check (classic protection) is red" 1 "Claude Code Review: NEUTRAL" "green_plus_neutral" 12
 check "only optional NEUTRAL checks is green (the repo requires none)" 0 "counted as passed" "neutral_only" 12
+# A counted NEUTRAL "Claude Code Review" prints that review for the gated head (stderr only), and a
+# failed read prints a NOTE and changes nothing else.
+expect_text() {  # expect_text NAME TEXT: TEXT is in stderr
+  grep -qF -- "${2}" "$WORK/stderr" || { printf 'FAIL %s: stderr lacks "%s"\n' "${1}" "${2}"; cat "$WORK/stderr"; failures=$((failures + 1)); }
+}
+expect_no_text() {  # expect_no_text NAME TEXT: TEXT is in neither stdout nor stderr
+  if cat "$WORK/stdout" "$WORK/stderr" | grep -qF -- "${2}"; then printf 'FAIL %s: unexpected "%s"\n' "${1}" "${2}"; failures=$((failures + 1)); fi
+}
+long_body=$(python3 -c 'print("\n".join(["Summary line %d" % i for i in range(1, 61)]))')
+review_json=$(python3 -c 'import json,sys
+print(json.dumps({"user":{"login":"claude[bot]"},"commit_id":sys.argv[1],"body":sys.argv[2]}))' aaa111 "$long_body")
+old_review='{"user":{"login":"claude[bot]"},"commit_id":"old000","body":"Review of an older head"}'
+cmt='{"user":{"login":"claude[bot]"},"commit_id":"aaa111","path":"src/a.py","line":7,"body":"Bug: unchecked value\nsecond line\nthird line\nfourth line"}'
+cmt_old='{"user":{"login":"claude[bot]"},"commit_id":"old000","path":"src/old.py","line":1,"body":"stale comment"}'
+cmt_human='{"user":{"login":"someone"},"commit_id":"aaa111","path":"src/h.py","line":2,"body":"human comment"}'
+FAKE_REVIEWS="[$old_review,$review_json]" FAKE_COMMENTS="[$cmt_old,$cmt,$cmt_human]" \
+  check "a NEUTRAL Claude review with comments is printed and the gate stays green" 0 "Claude review of aaa111" "green_plus_neutral" 12
+expect_stdout aaa111
+expect_text "review body" "Summary line 40"
+expect_text "body cut count" "20 more lines cut"
+expect_no_text "body past 40 lines" "Summary line 41"
+expect_text "inline comment" "src/a.py:7: Bug: unchecked value"
+expect_text "inline comment tail" "... 1 more lines cut"
+expect_no_text "older head review" "Review of an older head"
+expect_no_text "older head comment" "stale comment"
+expect_no_text "human comment" "human comment"
+expect_text "counted line still printed" "not a required check, counted as passed"
+FAKE_REVIEWS="[$old_review]" FAKE_COMMENTS="[$cmt_old]" \
+  check "no Claude review on the head: a one-line note" 0 "no Claude review body on this commit" "green_plus_neutral" 12
+expect_stdout aaa111
+expect_text "no comments" "no inline comments on this commit"
+skip_head=${skip_review/\"body\"/\"commit_id\":\"aaa111\",\"body\"}
+FAKE_REVIEWS="[$skip_head]" FAKE_COMMENTS="[]" check "a skipped review of the head is named" 0 "skipped or declined" "green_plus_neutral" 12
+expect_stdout aaa111
+declined='{"user":{"login":"claude[bot]"},"commit_id":"aaa111","body":"Code review declined: budget used up"}'
+FAKE_REVIEWS="[$declined]" FAKE_COMMENTS="[]" check "a declined review is named" 0 "nothing to read" "green_plus_neutral" 12
+FAKE_FAIL=reviews check "a failed review read: NOTE, same exit code" 0 "NOTE: could not read the Claude review: gh api failed" "green_plus_neutral" 12
+expect_stdout aaa111
+FAKE_FAIL=comments check "a failed comments read: NOTE, same exit code" 0 "NOTE: could not read the Claude review: gh api failed" "green_plus_neutral" 12
+expect_stdout aaa111
+FAKE_REVIEWS='{"message":"Not Found"}' check "a non-list reply: NOTE, same exit code" 0 "NOTE: could not read the Claude review: ValueError: unexpected reply" "green_plus_neutral" 12
+expect_stdout aaa111
+FAKE_REVIEWS="[$review_json][$review_json]" FAKE_COMMENTS="[$cmt][]" check "paginated replies (several arrays) are read" 0 "src/a.py:7" "green_plus_neutral" 12
+FAKE_REVIEWS="[$review_json]" PR_CHECKS_TIMEOUT=no-such-timeout-binary check "no timeout binary: the review is still read" 0 "Summary line 40" "green_plus_neutral" 12
+expect_stdout aaa111
+expect_no_text "no timeout binary" "could not read the Claude review"
+FAKE_REVIEWS="[$review_json]" PR_CHECKS_TIMEOUT=timeout check "a timeout binary: the review is read" 0 "Summary line 40" "green_plus_neutral" 12
+expect_stdout aaa111
+mixed='{"user":{"login":"claude[bot]"},"commit_id":"aaa111","body":"Summary: this PR reworks how declined payments are handled\nsecond body line"}'
+FAKE_REVIEWS="[$mixed]" check "a real review that mentions declined is printed" 0 "second body line" "green_plus_neutral" 12
+esc_cmt=$(python3 -c 'import json
+print(json.dumps({"user":{"login":"claude[bot]"},"commit_id":"aaa111","path":"src/a.py","line":3,"body":"emoji \u2705 and esc \u001b[31m red \u202e bidi"}))')
+FAKE_REVIEWS="[]" FAKE_COMMENTS="[$esc_cmt]" LC_ALL=C check "control characters in bot text are replaced, an emoji is kept" 0 "src/a.py:3: emoji" "green_plus_neutral" 12
+if grep -q $'\033' "$WORK/stderr"; then printf 'FAIL an ESC byte reached the terminal\n'; failures=$((failures + 1)); fi
+long_line=$(python3 -c 'print("Summary: " + "word " * 100 + "P1: the finding at the end of a long line")')
+long_json=$(python3 -c 'import json,sys
+print(json.dumps({"user":{"login":"claude[bot]"},"commit_id":"aaa111","body":sys.argv[1]}))' "$long_line")
+FAKE_REVIEWS="[$long_json]" check "a long body line is cut with a count, not silently" 0 "characters cut]" "green_plus_neutral" 12
+short_json=$(python3 -c 'import json,sys
+print(json.dumps({"user":{"login":"claude[bot]"},"commit_id":"aaa111","body":sys.argv[1]}))' "$(python3 -c 'print("Summary: " + "word " * 40 + "P1: finding near the end")')")
+FAKE_REVIEWS="[$short_json]" check "a 250-character line is printed whole" 0 "P1: finding near the end" "green_plus_neutral" 12
+mixed2='{"user":{"login":"claude[bot]"},"commit_id":"aaa111","body":"Summary: this PR fixes the Code review skipped detection\nreal finding line"}'
+FAKE_REVIEWS="[$mixed2]" check "a real review that mentions Code review skipped is printed" 0 "real finding line" "green_plus_neutral" 12
+check "no Claude review text for an all-SUCCESS head" 0 "GREEN" "green" 12
+expect_no_text "all-success" "Claude review of"
+expect_no_text "all-success" "could not read the Claude review"
+if grep -q "pulls/12/comments" "$WORK/log"; then printf 'FAIL all-success: the comments were read\n'; failures=$((failures + 1)); fi
+FAKE_REVIEWS="[$review_json]" check "another optional NEUTRAL check prints no Claude review" 0 "counted as passed" "green_plus_other_neutral" 12
+expect_no_text "other neutral" "Claude review of"
+FAKE_REVIEWS="[$review_json]" FAKE_RULES='[{"type":"required_status_checks","parameters":{"required_status_checks":[{"context":"Claude Code Review"}]}}]' \
+  check "a required NEUTRAL Claude review is still red and prints no review" 1 "Claude Code Review: NEUTRAL" "green_plus_neutral" 12
+expect_no_text "required neutral" "Claude review of"
 check "still queued at the time limit" 3 "still running" "pending" --wait-minutes 0 12
 check "queued, then succeeded" 0 "GREEN" "pending pending green" 12
-check "a failure stops the wait at once" 1 "lint: FAILURE" "failed_while_pending" 12
+check "a failure stops the wait after a second look" 1 "lint: FAILURE" "failed_while_pending" 12
 check "a check that registers late resets green" 3 "deploy: QUEUED" "green green_plus_queued" --wait-minutes 0 12
 check "a new head commit must be green twice" 0 "GREEN" "green green_new_head green_new_head" 12
 expect_stdout bbb222
+check "a failure on the old head right after a push is not RED" 0 "GREEN" "failed green_new_head green_new_head" 12
+check "RED needs two polls on the same head" 1 "tests: FAILURE" "failed failed" 12
+expect_logged_count() {
+  if [ "$(grep -c "^pr view" "$WORK/log")" -ne "${1}" ]; then
+    printf 'FAIL want %s pr view polls, got %s\n' "${1}" "$(grep -c "^pr view" "$WORK/log")"
+    failures=$((failures + 1))
+  fi
+}
+expect_logged_count 2
+check "RED with --wait-minutes 0 still exits 1" 1 "tests: FAILURE" "failed failed" --wait-minutes 0 12
 check "status context success" 0 "GREEN" "status_ok" 12
 check "status context pending" 3 "still running" "status_pending" --wait-minutes 0 12
 check "status context error" 1 "ci/legacy: ERROR" "status_error" 12
 check "merge conflict stops" 4 "merge conflict" "dirty" 12
 check "behind a strict base stops" 4 "gh pr update-branch" "behind" 12
+check "behind: the stop says to merge the new head" 4 "merge the new head" "behind" 12
 check "an UNKNOWN merge state is not green" 3 "merge state: UNKNOWN" "unknown_state" --wait-minutes 0 12
 check "UNKNOWN, then a computed state, is green" 0 "GREEN" "unknown_state green" 12
 
@@ -173,7 +303,8 @@ FAKE_RULES='[{"type":"required_status_checks","parameters":{"required_status_che
 check "--allow-none looks up the PR's own repo" 0 "other/thing" "none_other_repo" --allow-none https://github.com/other/thing/pull/7
 expect_logged "api repos/other/thing/actions/workflows"
 
-# No checks at all, and the base requires none (a repo with no CI): green after a short settle, without --allow-none. Every negative
+# No checks at all, and the base requires none (a repo with no CI):
+# green after a short settle, without --allow-none. Every negative
 # case runs with a 2 second limit so it proves the gate keeps waiting rather than stops at once.
 check "no checks, base requires none, CLEAN: green after the settle" 0 "GREEN: no checks configured on example/repo; base requires none" "none" 12
 expect_stdout aaa111
@@ -190,7 +321,7 @@ fixture none_blocked "$(prj BLOCKED '')"
 TEST_WAIT_S=2 TEST_INTERVAL=0.2 check "no checks, merge state not CLEAN: keeps waiting" 2 "no checks registered" "none_blocked" 12
 TEST_WAIT_S=2 TEST_INTERVAL=0.2 TEST_SETTLE=600 check "no checks: the settle must finish before the limit" 2 "no checks registered" "none" 12
 
-# A private repo on a plan without protection features (for example a private repo on a free plan): the rules
+# A private repo on a plan without protection features: the rules
 # endpoint answers 403 "Upgrade to GitHub Pro", so no ruleset can exist; the plain branch endpoint
 # still says whether the branch is protected.
 PLAN_BRANCH='{"protected":false,"protection":{"enabled":false,"required_status_checks":{"checks":[],"contexts":[],"enforcement_level":"off"}}}'
@@ -213,7 +344,7 @@ FAKE_FAIL="rules_free_plan" check "a free-plan private repo has no rulesets" 0 "
 check "--repo is passed to gh pr view" 0 "GREEN" "green" 12 --repo example/repo
 expect_logged "pr view 12 --repo example/repo --json"
 
-# Network errors (an i/o timeout must stop as NETWORK, never read as "checks are not green").
+# Network errors (seen 2026-10-26/27: six "checks are not green" stops that were i/o timeouts).
 expect_calls() {  # expect_calls PATTERN COUNT
   local n
   n=$(grep -c "${1}" "$WORK/log")
@@ -222,6 +353,11 @@ expect_calls() {  # expect_calls PATTERN COUNT
     failures=$((failures + 1))
   fi
 }
+# A GitHub outage answers with a GraphQL error or a 500, not a network error: retried, never red (2026-11-25).
+FAKE_NET_PR=2 FAKE_NET_MSG='GraphQL: Something went wrong while executing your query. (pullRequest)' \
+  check "a GraphQL outage error is retried, then green" 0 "GREEN" "green" 12
+FAKE_NET_PR=99 FAKE_NET_MSG='HTTP 500: Internal Server Error (https://api.github.com/graphql)' \
+  check "HTTP 500 on every try stops as NETWORK with the raw message" 5 "HTTP 500: Internal Server Error" "green" 12
 FAKE_NET_PR=2 check "a network error on gh pr view is retried, then green" 0 "GREEN" "green" 12
 expect_stdout aaa111
 if ! grep -qF "gh network error, try 1 of 5" "$WORK/stderr"; then
@@ -243,6 +379,37 @@ FAKE_NET_PR=1 FAKE_NET_MSG='error connecting to api.github.com\ncheck your inter
 expect_calls "^pr view" 3
 FAKE_NET_PR=99 FAKE_NET_MSG='error connecting to api.github.com\ncheck your internet connection or https://githubstatus.com' \
   check "a two-line network error gives a one-line NETWORK stop" 5 "check your internet connection or https://githubstatus.com ; checks not read" "green" 12
+
+# Windows: python3 ends each printed line with CRLF there. Git Bash's $(...) drops only the last
+# "\r", so the first line of the multi-line verdict read "GREEN\r", and the gate never passed a
+# green PR and waited out its limit. This python3 shim
+# ends every line with "\r" on any OS, so each capture path is covered, single-line ones too.
+REAL_PY=$(command -v python3)
+mkdir -p "$WORK/crlf"
+cat > "$WORK/crlf/python3" <<SH
+#!/usr/bin/env bash
+"$REAL_PY" "\$@" | awk '{ printf "%s\r\n", \$0 }'
+exit "\${PIPESTATUS[0]}"
+SH
+chmod +x "$WORK/crlf/python3"
+crlf_path="$WORK/crlf:$PATH"
+expect_no_cr_in_log() {  # no gh call carried a "\r" (a SHA or PR number read from python3)
+  if grep -q $'\r' "$WORK/log"; then
+    printf 'FAIL %s: a gh call carried a carriage return\n' "${1}"; sed -n l "$WORK/log" | head -5
+    failures=$((failures + 1))
+  fi
+}
+PATH="$crlf_path" TEST_WAIT_S=3 TEST_INTERVAL=0.2 check "CRLF python3: all checks succeeded" 0 "GREEN" "green" 12
+expect_stdout aaa111
+expect_no_cr_in_log "CRLF python3: all checks succeeded"
+PATH="$crlf_path" TEST_WAIT_S=3 TEST_INTERVAL=0.2 check "CRLF python3: no checks, base requires none" 0 "base requires none" "none" 12
+expect_stdout aaa111
+PATH="$crlf_path" TEST_WAIT_S=3 TEST_INTERVAL=0.2 check "CRLF python3: --allow-none passes a repo with no CI" 0 "no CI workflows" "none" --allow-none 12
+FAKE_REVIEWS="[$skip_review]" PATH="$crlf_path" TEST_WAIT_S=3 TEST_INTERVAL=0.2 \
+  check "CRLF python3: a skipped Claude review gives a NOTE" 0 "NOTE: the latest Claude review was skipped" "green" 12
+FAKE_REVIEWS="[$review_json]" PATH="$crlf_path" TEST_WAIT_S=3 TEST_INTERVAL=0.2 \
+  check "CRLF python3: a NEUTRAL Claude review is printed" 0 "Claude review of aaa111" "green_plus_neutral" 12
+expect_no_cr_in_log "CRLF python3: a NEUTRAL Claude review is printed"
 
 if [ "$failures" -ne 0 ]; then
   printf '%s test(s) failed\n' "$failures"

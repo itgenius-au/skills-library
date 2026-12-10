@@ -15,6 +15,7 @@ Read this when the PDF is an agreement, deed, release, resolution, statutory sta
 ## Drafting rules
 
 - **Brief.** Only what the document needs: parties, the decision or deal, money, dates, release, governing law, execution. Requesters cut long drafts every time.
+- **Least facts.** State only the facts the legal purpose needs (the parties, the parent agreement and its date, the operative terms). In background and release wording, do not describe how the old arrangement worked: end it by class ("every right, obligation and authority under the Agreement ends, and every document given under it has no further effect"), not by a list that names each instruction, power or letter. A sentence about the past can read as an admission. Still name an instrument or a fact when a third party must act on it (a bank, a registry, a regulator), or when the law or the parent agreement requires it. A document whose purpose is to state facts (a statutory declaration, a variation) keeps them.
 - **No unasked extras.** No annexure lists, no other-entity detail, no "seek legal advice" lines, no disclaimers, unless asked. Say once in chat that the text is AI-drafted and reviewed, not lawyer-settled.
 - **Honest dates.** Never back-date. Sign on the real date, and record an earlier effective date as "on or about <date>". A pre-filled signing date that differs from the real one is a false execution date.
 - **Numbered clauses**: `**1. Title.** text`, with `(a)`, `(b)` sub-clauses. Define terms in bold on first use: `(**Company**)`.
@@ -45,7 +46,7 @@ Copy the HTML from [execution-blocks.md](execution-blocks.md). It also lists cap
 
 ## Inputs you must not rebuild
 
-- **A third party's Word file**: convert it faithfully with LibreOffice (`soffice --headless --convert-to pdf`). pandoc and macOS QuickLook reflow it and move signature lines. Find the signature lines with `pdftotext -bbox` and place e-sign fields by coordinates.
+- **A third party's Word file**: convert it faithfully with LibreOffice (`soffice --headless --convert-to pdf`). pandoc and macOS QuickLook reflow it and move signature lines. Find the signature lines with `pdftotext -bbox` and place e-sign fields by coordinates. With no LibreOffice, see [toolchain.md](toolchain.md), "A third party's `.docx` without LibreOffice".
 - **Government or registry forms**: the preparer's system is the record. Ask them to fix errors at source. Place a signature field by coordinates on the officeholder page only.
 
 ## Record

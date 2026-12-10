@@ -45,6 +45,11 @@ def read_file(path):
 
 
 def main():
+    # Write the reply as UTF-8 whatever the locale. On Windows a redirected stdout can be cp1252,
+    # so non-ASCII characters in the reply would otherwise crash print() after the call was paid for.
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+
     if not (2 <= len(sys.argv) <= 3):
         die("usage: glm_call.py <prompt_file> [system_file]")
 

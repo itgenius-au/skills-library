@@ -77,6 +77,23 @@ echo "== remote branches changed since the panel started"
 CHANGES=$(git -C "$BUILD" ls-remote --heads origin 2>/dev/null | diff "$SCRATCH/refs-before.txt" - | grep '^[<>]' || true)
 if [ -n "$CHANGES" ]; then
   printf '%s\n' "$CHANGES"
+  # Every change flags: a leg could push from its own clone or through the API. A tip this repo
+  # lacks gets a hint, because a leg's snapshot commits land in this repo's object store.
+  # GIT_NO_LAZY_FETCH stops a partial clone fetching the tip (git 2.44 and later).
+  while IFS= read -r line; do
+    case "$line" in
+      ">"*) ;;
+      *) continue ;;
+    esac
+    rest=${line#* }
+    sha=${rest%%[[:space:]]*}
+    ref=$(printf '%s\n' "$rest" | sed 's/^[0-9a-f]*[[:space:]]*//')
+    if ! GIT_NO_LAZY_FETCH=1 git -C "$ROOT" cat-file -e "$sha^{commit}" 2>/dev/null; then
+      echo "HINT: $ref: tip not in this repo, likely another session"
+    fi
+  done <<EOF
+$CHANGES
+EOF
   flag "remote branches changed since the panel started (attribute each one; another session can move a branch too)"
 else
   echo "(none)"

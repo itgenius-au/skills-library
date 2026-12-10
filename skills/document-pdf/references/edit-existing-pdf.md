@@ -14,6 +14,7 @@ no fillable fields. Never rebuild the form: change only the answer, then prove n
    page.apply_redactions(images=pymupdf.PDF_REDACT_IMAGE_NONE, graphics=pymupdf.PDF_REDACT_LINE_ART_NONE)
    ```
    Keep `images` and `graphics` at NONE so the form's lines and logos stay.
+   Use `fill=None` in `add_redact_annot` when the page has a coloured or printed background, so no white patch shows.
 4. **Write the new value** with `page.insert_text(...)` (font `helv`, a size that fits the cell; two short
    lines are fine). Save to a NEW file name (`..._3.pdf`); never overwrite the original.
 5. **Prove it:**

@@ -83,37 +83,126 @@ def tree_tasks():
 
 def test_reads_every_story_page_including_system_stories(run):
     fake = FakeAsana(basic_tasks(), stories={"100": [
-        [comment("s1", "first page"), system("s2", "assigned to Dee")],
+        [comment("s1", "first page"), system("s2", "assigned to Ana")],
         [comment("s3", "second page")],
     ]})
     out = run(fake, ["100"]).out
-    assert "first page" in out and "second page" in out and "assigned to Dee" in out
+    assert "first page" in out and "second page" in out and "assigned to Ana" in out
     assert "--- stories (3):" in out
     story_calls = [p for path, p in fake.calls if path == "/tasks/100/stories"]
     assert [c.get("offset") for c in story_calls] == [None, "1"]
 
 
 def test_comments_only_leaves_out_system_stories(run):
-    fake = FakeAsana(basic_tasks(), stories={"100": [[comment("s1", "kept"), system("s2", "assigned to Dee")]]})
+    fake = FakeAsana(basic_tasks(), stories={"100": [[comment("s1", "kept"), system("s2", "assigned to Ana")]]})
     out = run(fake, ["100", "--comments-only"]).out
-    assert "kept" in out and "assigned to Dee" not in out
+    assert "kept" in out and "assigned to Ana" not in out
     assert "--- comments (1):" in out
 
 
 def test_requests_notes_for_the_task_and_its_parents(run):
     fake = FakeAsana(basic_tasks())
-    run(fake, ["100"])
+    run(fake, ["100", "--parent-notes"])
     fields = {path: p.get("opt_fields", "") for path, p in fake.calls if path.count("/") == 2}
     for path in ("/tasks/100", "/tasks/50", "/tasks/10"):
         assert "html_notes" in fields[path].split(","), path
 
 
 def test_walks_parents_to_the_root_with_notes(run):
-    out = run(FakeAsana(basic_tasks()), ["100"]).out
+    out = run(FakeAsana(basic_tasks()), ["100", "--parent-notes"]).out
     assert "PARENT 1 (direct parent) 50: Mid" in out
     assert "PARENT 2 (root) 10: Root" in out
     assert "mid notes" in out and "root notes" in out
     assert out.index("PARENT 2") < out.index("=== TASK 100")
+
+
+def private_parent_tasks():
+    tasks = basic_tasks()
+    tasks["50"]["html_notes"] = "<body>PRIVATE-SENTINEL</body>"
+    tasks["100"]["html_notes"] = "<body>OWN-SENTINEL</body>"
+    return tasks
+
+
+def test_default_hides_parent_notes_but_keeps_own_notes(run):
+    out = run(FakeAsana(private_parent_tasks()), ["100"]).out
+    assert "OWN-SENTINEL" in out
+    assert "PRIVATE-SENTINEL" not in out
+    assert "PARENT 1 (direct parent) 50: Mid" in out
+
+
+def test_parent_notes_flag_prints_parent_notes(run):
+    out = run(FakeAsana(private_parent_tasks()), ["100", "--parent-notes"]).out
+    assert "PRIVATE-SENTINEL" in out and "OWN-SENTINEL" in out
+
+
+def test_default_does_not_request_parent_html_notes(run):
+    fake = FakeAsana(private_parent_tasks())
+    run(fake, ["100"])
+    fields = {path: p.get("opt_fields", "") for path, p in fake.calls if path.count("/") == 2}
+    assert "html_notes" in fields["/tasks/100"].split(",")
+    for path in ("/tasks/50", "/tasks/10"):
+        assert "html_notes" not in fields[path].split(","), path
+
+
+def test_hint_line_only_with_a_parent_and_no_flag(run):
+    hint = read_task.PARENT_NOTES_HINT
+    assert hint in run(FakeAsana(basic_tasks()), ["100"]).out
+    assert hint not in run(FakeAsana(basic_tasks()), ["100", "--parent-notes"]).out
+    orphan = {"100": {"gid": "100", "name": "Top", "parent": None}}
+    assert hint not in run(FakeAsana(orphan), ["100"]).out
+
+
+def detailed_parent_tasks():
+    tasks = private_parent_tasks()
+    tasks["50"]["assignee"] = {"name": "PARENT-ASSIGNEE-SENTINEL"}
+    tasks["50"]["completed"] = True
+    tasks["100"]["assignee"] = {"name": "TASK-ASSIGNEE-SENTINEL"}
+    return tasks
+
+
+def test_default_parent_line_has_no_assignee_or_completed(run):
+    out = run(FakeAsana(detailed_parent_tasks()), ["100"]).out
+    assert "PARENT-ASSIGNEE-SENTINEL" not in out
+    parent_block = out[out.index("=== PARENT 1"):out.index("=== TASK 100")]
+    assert "assignee:" not in parent_block and "completed:" not in parent_block
+    assert "assignee: TASK-ASSIGNEE-SENTINEL" in out
+
+
+def test_parent_details_requested_only_with_flag(run):
+    wanted = ("assignee.name", "completed", "html_notes")
+    for argv, expect in ((["100"], False), (["100", "--parent-notes"], True)):
+        fake = FakeAsana(detailed_parent_tasks())
+        run(fake, argv)
+        fields = {path: p.get("opt_fields", "").split(",") for path, p in fake.calls
+                  if path.count("/") == 2}
+        for path in ("/tasks/50", "/tasks/10"):
+            for f in wanted:
+                assert (f in fields[path]) is expect, (argv, path, f)
+
+
+def test_json_default_parents_carry_no_details(run):
+    doc = json.loads(run(FakeAsana(detailed_parent_tasks()), ["100", "--json"]).out)
+    for par in doc["parents"]:
+        for key in ("assignee", "completed", "html_notes"):
+            assert key not in par
+
+
+def test_hint_not_printed_when_only_parent_is_unreadable(run):
+    hint = read_task.PARENT_NOTES_HINT
+    out = run(FakeAsana(basic_tasks(), errors={"/tasks/50": 403}), ["100"]).out
+    assert hint not in out
+    assert hint in run(FakeAsana(basic_tasks()), ["100"]).out
+
+
+def test_json_omits_parent_notes_by_default(run):
+    doc = json.loads(run(FakeAsana(private_parent_tasks()), ["100", "--json"]).out)
+    assert all("html_notes" not in p for p in doc["parents"])
+    assert "OWN-SENTINEL" in doc["task"]["html_notes"]
+
+
+def test_json_includes_parent_notes_with_flag(run):
+    doc = json.loads(run(FakeAsana(private_parent_tasks()), ["100", "--json", "--parent-notes"]).out)
+    assert doc["parents"][0]["html_notes"] == "<body>PRIVATE-SENTINEL</body>"
 
 
 def test_parent_loop_stops(run):

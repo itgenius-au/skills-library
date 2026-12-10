@@ -41,7 +41,7 @@ Audit and improve CLAUDE.md files so Claude has accurate, concise project contex
    ```bash
    find . -name "CLAUDE.md" -o -name ".claude.md" -o -name ".claude.local.md" 2>/dev/null | head -50
    ```
-   Note the type of each: project root, package/module, subdirectory, local override (`.claude.local.md`, gitignored), or the user-global `~/.claude/CLAUDE.md`.
+   Note the type of each: project root, package/module, subdirectory, local override (`.claude.local.md`, gitignored), or the user-global `~/.claude/CLAUDE.md`. Also check `AGENTS.md` at the repo root: when `.claude/CLAUDE.md` (or root `CLAUDE.md`) exists, `AGENTS.md` should be a git-tracked relative symlink to it (`ln -s .claude/CLAUDE.md AGENTS.md`, or `ln -s CLAUDE.md AGENTS.md`), never a separate drifted copy.
 
 2. **Assessment.** Score each file against the six-criterion rubric in [references/claude-md-quality-criteria.md](references/claude-md-quality-criteria.md) (commands, architecture, non-obvious patterns, conciseness, currency, actionability). Cross-reference claims against the real codebase: run or read the documented commands, check referenced files exist, confirm the architecture description matches the tree.
 

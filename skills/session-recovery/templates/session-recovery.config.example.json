@@ -1,0 +1,7 @@
+{
+  "work_dir": "~/.claude/session-recovery",
+  "default_cwd": "~",
+  "pin_helper": "",
+  "pin_cap": 50,
+  "review_marker": "RECOVERY REVIEW v1"
+}

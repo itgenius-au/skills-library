@@ -165,7 +165,9 @@ origin/main` from a worktree.** In a busy repo, `origin/main` has usually advanc
 worktree's base; `reset --soft origin/main` then commits the worktree's STALE copies of every
 file main changed in the meantime, silently baking reverts of other sessions' merged work into
 your "clean" commit. Always squash to `<LAST_NONWIP>` on the branch. **Post-squash gate:**
-`git diff --stat origin/main..HEAD` must list ONLY files your session touched. Any unexpected
+`git diff --stat origin/main...HEAD` (three dots: from the merge-base, as a PR shows it; two dots
+would list every file main changed since your base and fail a clean squash) must list ONLY files
+your session touched. Any unexpected
 file means the commit is poisoned: rebuild it as a pure patch (`git diff <worktree-base>
 <tip>`, base from `git reflog show <branch>` "Created from" entry, applied onto current
 `origin/main` with `git apply --3way`).

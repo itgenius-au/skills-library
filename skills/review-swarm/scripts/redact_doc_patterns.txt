@@ -23,8 +23,9 @@
 # Spanish ids match in any case (x0000000t).
 # NIE: X, Y or Z + 7 digits (8 in old numbers) + letter.
 [NIE] (?i)(?<![A-Z0-9])[XYZ]-?\d{7,8}-?[A-Z](?![A-Z0-9])
-# CIF: organisation letter + 7 digits + control digit or letter.
-[CIF] (?i)(?<![A-Z0-9])[ABCDEFGHJNPQRSUVW]-?\d{7}[0-9A-J](?![A-Z0-9])
+# CIF: organisation letter + 7 digits + control digit or letter. A decision id
+# (D-YYYYMMDD-slug: D, a date, then a slug) is not a CIF and stays.
+[CIF] (?i)(?<![A-Z0-9])(?!D-\d{8}-[A-Z])[ABCDEFGHJNPQRSUVW]-?\d{7}[0-9A-J](?![A-Z0-9])
 # NIF / DNI: 8 digits + letter; K, L or M + 7 digits + letter.
 [NIF] (?i)(?<![A-Z0-9])(?:\d{8}|[KLM]-?\d{7})-?[A-Z](?![A-Z0-9])
 # Email: a plain local part (every RFC 5322 atext character: ! # $ % & ' * + / = ? ^ _ ` { | } ~ -)
@@ -37,10 +38,11 @@
 [drive-link] (?:https?://)?(?:drive|docs)\.google\.com/[^\s)\]>"'`]+
 [drive-id] (?:(?<=/d/)|(?<=/folders/)|(?<=[?&]id=))[A-Za-z0-9_-]{10,}
 # Bare Drive file id: 28 (legacy 0B...), 33 or 44 characters, with an uppercase and a lowercase
-# letter, and not starting with a date, so a git SHA (hex) or a dated plan slug stays. An id of
+# letter, and not starting with a date or D-<date>-, so a git SHA (hex), a dated plan slug or a
+# decision id stays. An id of
 # another length is only found inside a Drive link (above): read the copy for bare ones.
 # "_" may sit around it (Markdown emphasis) or inside it; the longest length is tried first.
-[drive-id] (?<![A-Za-z0-9-])(?!\d{4}-\d{2}-\d{2})(?=[A-Za-z0-9_-]*[A-Z])(?=[A-Za-z0-9_-]*[a-z])(?:[A-Za-z0-9_-]{44}|[A-Za-z0-9_-]{33}|[A-Za-z0-9_-]{28})(?![A-Za-z0-9-])
+[drive-id] (?<![A-Za-z0-9-])(?!\d{4}-\d{2}-\d{2}|D-\d{8}-)(?=[A-Za-z0-9_-]*[A-Z])(?=[A-Za-z0-9_-]*[a-z])(?:[A-Za-z0-9_-]{44}|[A-Za-z0-9_-]{33}|[A-Za-z0-9_-]{28})(?![A-Za-z0-9-])
 # Gmail message id: 16 hex characters. A 16-character git abbreviation is redacted too (accepted:
 # full 40-character SHAs stay).
 [gmail-id] (?<![A-Za-z0-9])[0-9a-fA-F]{16}(?![A-Za-z0-9])

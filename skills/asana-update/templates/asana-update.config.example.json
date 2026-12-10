@@ -9,5 +9,7 @@
   "gcloud_account": "",
   "agent_user_gids": [],
   "author_label": "Claude",
-  "default_sections": {}
+  "default_sections": {},
+  "internal_domains": [],
+  "write_defaults": {}
 }

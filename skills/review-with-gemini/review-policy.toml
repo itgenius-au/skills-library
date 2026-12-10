@@ -27,3 +27,11 @@ toolName = ["google_web_search"]
 decision = "deny"
 priority = 900
 denyMessage = "review-with-gemini does not search the web. Review the repository files and the material in the prompt; say which outside fact you need and the master agent will fetch it."
+
+# No sub-agents: a sub-agent starts a second model loop on the same key. The main
+# review reads the files itself. The extra names cover older CLI releases.
+[[rule]]
+toolName = ["invoke_agent", "codebase_investigator", "cli_help", "generalist"]
+decision = "deny"
+priority = 900
+denyMessage = "review-with-gemini does not start sub-agents. Read and search the repository files yourself, then write the review."

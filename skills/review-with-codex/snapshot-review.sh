@@ -2,7 +2,7 @@
 # snapshot-review.sh - review ONE checkpoint commit with Codex, read-only, from a plain copy.
 #
 #   snapshot-review.sh --repo <repo> --sha <checkpoint> --prompt-file <file> --out <file>
-#                      [--base origin/main] [--ref <dir>]... [--effort high] [--timeout 600]
+#                      [--base origin/main] [--ref <dir>]... [--model <id>] [--effort high] [--timeout 600]
 #
 # It copies the checkpoint's tree into a new temp folder (`git archive`, so the reviewer can never
 # touch your branch), writes `change.diff` against the MERGE-BASE with --base (a three-dot diff,
@@ -16,7 +16,7 @@
 set -uo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)"
-REPO="" SHA="" PROMPT="" OUT="" BASE="origin/main" EFFORT="high" TIMEOUT="600"
+REPO="" SHA="" PROMPT="" OUT="" BASE="origin/main" EFFORT="high" TIMEOUT="600" MODEL=""
 REFS=()
 die() { echo "snapshot-review: $*" >&2; exit 2; }
 
@@ -28,6 +28,7 @@ while [ $# -gt 0 ]; do
     --out) OUT="${2:-}"; shift 2 ;;
     --base) BASE="${2:-}"; shift 2 ;;
     --ref) REFS+=("${2:-}"); shift 2 ;;
+    --model) MODEL="${2:-}"; shift 2 ;;
     --effort) EFFORT="${2:-}"; shift 2 ;;
     --timeout) TIMEOUT="${2:-}"; shift 2 ;;
     *) die "unknown argument: $1" ;;
@@ -42,7 +43,8 @@ git -C "$REPO" rev-parse --verify -q "$BASE^{commit}" >/dev/null || die "base no
 COPY="$(mktemp -d "${TMPDIR:-/tmp}/snapshot-review.XXXXXX")"
 git -C "$REPO" archive "$SHA" | tar -x -C "$COPY" || die "git archive failed"
 git -C "$REPO" diff "$BASE...$SHA" > "$COPY/change.diff" || die "git diff failed"
-for r in "${REFS[@]}"; do
+# ${REFS[@]+...}: an empty array under `set -u` is "unbound" on macOS bash 3.2.
+for r in ${REFS[@]+"${REFS[@]}"}; do
   [ -d "$r" ] || die "--ref is not a directory: $r"
   mkdir -p "$COPY/ref"
   cp -R "$r" "$COPY/ref/"
@@ -50,8 +52,10 @@ done
 cp "$PROMPT" "$COPY/REVIEW_PROMPT.md"
 echo "snapshot-review: copy at $COPY ($(wc -l < "$COPY/change.diff") diff lines vs merge-base with $BASE)"
 
+MODEL_ARGS=()
+[ -n "$MODEL" ] && MODEL_ARGS=(--model "$MODEL")
 "$HERE/codex-exec.sh" --mode review --dir "$COPY" --effort "$EFFORT" --timeout "$TIMEOUT" \
-  --prompt-file "$COPY/REVIEW_PROMPT.md" > "$OUT" 2>&1
+  ${MODEL_ARGS[@]+"${MODEL_ARGS[@]}"} --prompt-file "$COPY/REVIEW_PROMPT.md" > "$OUT" 2>&1
 rc=$?
 echo "snapshot-review: codex exit $rc, output in $OUT"
 exit "$rc"

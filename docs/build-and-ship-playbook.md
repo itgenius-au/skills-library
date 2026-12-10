@@ -138,6 +138,13 @@ doesn't pollute the review). Then:
   area beyond the ask/plan (a feature, endpoint, flag, dependency, or
   abstraction). Don't fold a decision or new scope into a "fix." Everything
   else the loop handles itself.
+- **No "small and urgent" exemption for a hotfix.** An urgent one-line hotfix or
+  review-remediation commit gets the same review before push or deploy as any
+  other prod change. When it is truly time-critical, roll back first (shift
+  traffic back to the previous revision), then review, then redeploy. A review
+  run after the fix has shipped closes the audit gap but does not satisfy the
+  rule. The rule covers prod-affecting code only. Non-deploy doc, skill, and
+  config merges are outside it.
 - Watch for **false positives from a truncated diff** - if the review bundle
   omitted tests or the migration, discount "missing tests/migration"
   findings after confirming they exist.
@@ -163,6 +170,21 @@ reviewers also report what to remove (`simplify`). Hold these:
 - **Unsupervised means tighter, not looser.** The longer the owner is away,
   the narrower you stay. An OK for task X is not an OK for the adjacent
   thing you noticed on the way.
+- **A "go" to a list does not approve a new standing job.** A cron, recurring
+  job, poller, or scheduled task needs its own explicit ask. A question about
+  whether something should happen gets an analysis, not a build. Never
+  re-recommend a deferred item as "build now" in a later list.
+- **Reminders and follow-up checks only on request.** A reminder, alarm, or
+  follow-up check (a scheduled check, delayed send, or recurring job) goes in a
+  plan only when the user asked for a later check. Otherwise record a dated OPEN
+  line in your tracking task or notes.
+- **Smallest change for a stated outcome.** When the user states an outcome
+  ("operate the same"), propose the smallest change that delivers it first.
+  Offer the structural version only as an option, and state its size in tasks
+  before planning it.
+- **One review pass sized to the risk.** Plan one review pass sized to the risk.
+  When a build grows past its plan (more lines, modes, files, or another review
+  round), stop and ask before continuing.
 - **Defect vs enhancement in review.** A MUST-FIX defect (critical/high, or
   medium flagged by 2+ models) is fixed and drives the loop; other defects
   are advisory. An ENHANCEMENT (a
@@ -323,7 +345,10 @@ nothing. The pattern:
   allowlist.
 - CI stays unfiltered: the required PR checks run on every PR, and `changes`
   is never a required check (a check that goes green without running tests
-  is how untested code reaches prod).
+  is how untested code reaches prod). Keep a repo's required PR checks under
+  about 15 minutes (the merge gate waits 30): split a slow e2e suite into
+  parallel jobs behind one required check, rather than skipping tests (for
+  example, four e2e shards with a guard that every step ran exactly once).
 - After a traffic rollback, revert the default branch to match. Otherwise the
   next merge, docs-only included, redeploys the rolled-back code.
 

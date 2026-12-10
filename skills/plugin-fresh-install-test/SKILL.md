@@ -38,6 +38,26 @@ Before you start, decide three things about the plugin under test:
   answer from the wrong source.
 - **`claude -p` slips:** `--allowedTools` is variadic and swallows a following prompt
   argument (pass the prompt on stdin); macOS has no `timeout`.
+- **`probe.sh` and `CLAUDE_CONFIG_DIR` traps:**
+  - The phrase count covers all plugins in the session, not only the named one. Pick a
+    phrase that only the named plugin's hook prints.
+  - A throwaway `CLAUDE_CONFIG_DIR` does not protect settings if a hook reads or writes via
+    another env var or directly under `~/.claude`. Isolate any plugin-specific config env
+    var too before running a probe.
+  - Do not point `CLAUDE_CONFIG_DIR` at your real `~/.claude`. With
+    `CLAUDE_CONFIG_DIR=~/.claude`, Claude looks for `~/.claude/.claude.json`, prints non-JSON
+    warnings into the stream and breaks the `jq` read (so a loaded plugin reads as `[none]`),
+    and leaves a stray `~/.claude/.claude.json` (the real file is `~/.claude.json`).
+  - To check another real OS user on Linux (`sudo -n -iu <user>`, with `CLAUDE_CONFIG_DIR`
+    unset), `cd` to an empty folder so repo settings do not mask the account, and run
+    `timeout 150 claude -p "Reply OK." --max-turns 1 --no-session-persistence --output-format stream-json --verbose </dev/null 2>err.txt`.
+    No `system/init` event means the session did not start (check the exit code, where `124`
+    is timeout, and `err.txt`), not that the plugin is missing. Also note that hooks still
+    run before a later failure and can modify that account's `settings.json`.
+- **Test a marketplace change in a sandbox first.** Use a throwaway `CLAUDE_CONFIG_DIR` and
+  a `file://` marketplace. It registers only after one `claude -p`, so run one before you
+  read the plugin list. If that run fails, the marketplace may not be registered, so fix
+  the failure before you judge the list.
 
 ## Procedure
 
