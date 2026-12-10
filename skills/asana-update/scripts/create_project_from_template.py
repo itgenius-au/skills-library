@@ -54,6 +54,7 @@ def main(argv=None):
     parser.add_argument("--template", required=True, help="project template gid")
     parser.add_argument("--name", required=True, help="new project name")
     parser.add_argument("--team", help="team gid (default: the template's team)")
+    parser.add_argument("--workspace", help="workspace gid (default: derived from the target team)")
     parser.add_argument("--dry-run", action="store_true", help="read and check only; write nothing")
     _asana.add_token_args(parser)
     _asana.add_approved_arg(parser)
@@ -61,17 +62,28 @@ def main(argv=None):
 
     token = _asana.fetch_token(**_asana.token_request(args))
     template = _asana.request("GET", f"/project_templates/{args.template}", token,
-                              params={"opt_fields": "name,team.gid"})["data"]
-    team = args.team or ((template.get("team") or {}).get("gid"))
+                              params={"opt_fields": "name,team.gid,team.organization.gid"})["data"]
+    tmpl_team = template.get("team") or {}
+    team = args.team or tmpl_team.get("gid")
     if not team:
         print("FAILED: the template has no team; pass --team")
         sys.exit(1)
 
-    # A project can have no team (seen live 2026-11-10), so also search the whole workspace by name.
-    workspace = _asana.profile_workspace(args) or _asana.WORKSPACE
-    found = _asana.request("GET", f"/workspaces/{workspace}/typeahead", token,
-                           params={"resource_type": "project", "query": args.name,
-                                   "count": 100, "opt_fields": "name"}).get("data") or []
+    # A project can have no team, so also search the target workspace by name.
+    workspace = args.workspace
+    if not workspace:
+        if args.team and args.team != tmpl_team.get("gid"):
+            team_info = _asana.request("GET", f"/teams/{team}", token,
+                                       params={"opt_fields": "organization.gid"})["data"]
+            workspace = (team_info.get("organization") or {}).get("gid")
+        else:
+            workspace = (tmpl_team.get("organization") or {}).get("gid")
+    workspace = workspace or _asana.profile_workspace(args) or _asana.WORKSPACE
+    found = []
+    if workspace:
+        found = _asana.request("GET", f"/workspaces/{workspace}/typeahead", token,
+                               params={"resource_type": "project", "query": args.name,
+                                       "count": 100, "opt_fields": "name"}).get("data") or []
     for project in _team_projects(team, token) + found:
         if project.get("name") == args.name:
             print(f"EXISTS {args.name} {_project_url(project['gid'])}")

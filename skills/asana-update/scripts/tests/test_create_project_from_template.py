@@ -27,8 +27,11 @@ class FakeAsana:
         assert token == "fake-token"
         self.calls.append((method, path, data, params))
         if method == "GET" and path == f"/project_templates/{TEMPLATE}":
-            assert params == {"opt_fields": "name,team.gid"}
-            return {"data": {"name": "Blueprint", "team": {"gid": TEAM}}}
+            assert params == {"opt_fields": "name,team.gid,team.organization.gid"}
+            return {"data": {"name": "Blueprint", "team": {"gid": TEAM, "organization": {"gid": "1200000000000099"}}}}
+        if method == "GET" and path.startswith("/teams/") and not path.endswith("/projects"):
+            assert params == {"opt_fields": "organization.gid"}
+            return {"data": {"organization": {"gid": "1200000000000088"}}}
         if method == "GET" and path.endswith("/projects"):
             assert params["archived"] in ("true", "false")
             if not params.get("offset"):
@@ -144,13 +147,16 @@ def test_dry_run_reads_duplicate_check_but_never_posts(setup, capsys):
     assert len(fake.calls) == 6  # template, typeahead, four team-project pages
 
 
-def test_explicit_team_and_token_secret(setup):
+def test_explicit_team_and_token_secret(setup, monkeypatch):
+    monkeypatch.setattr(_asana, "WORKSPACE", "")
     fake = FakeAsana()
     _, tokens = setup(fake)
     create.main([*ARGS, "--team", "1200000000000005", "--token-secret", "asana-example", "--token-project", "example-secrets"])
     assert tokens == [{"secret_name": "asana-example", "project": "example-secrets"}]
     assert fake.posts()[0][2]["data"]["team"] == "1200000000000005"
     assert all(c[1] == "/teams/1200000000000005/projects" for c in fake.calls if c[1].endswith("/projects"))
+    typeaheads = [c[1] for c in fake.calls if c[1].endswith("/typeahead")]
+    assert typeaheads == ["/workspaces/1200000000000088/typeahead"]
 
 
 def test_failed_job_exits_without_readback_or_retry(setup, capsys):
