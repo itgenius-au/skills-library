@@ -3,6 +3,14 @@
 This project uses semantic versions. A new or renamed skill is a minor bump. A fix or a docs
 change is a patch.
 
+## 1.6.0 - 2026-12-10
+
+- Added `session-vault-setup`: opt-in session logging from Claude Code (plus optional Codex
+  Desktop and Antigravity sync) to your own Google BigQuery dataset using a least-privilege
+  service account in an isolated `gcloud` config, with secret redaction on by default and
+  daily backfill. Reads `~/.claude/session-vault-setup.config.json` (template in
+  `skills/session-vault-setup/templates/session-vault-setup.config.example.json`).
+
 ## 1.5.0 - 2026-11-30
 
 - Added `gws-drive-public-link-audit`: find Google Drive files shared with anyone who has the link

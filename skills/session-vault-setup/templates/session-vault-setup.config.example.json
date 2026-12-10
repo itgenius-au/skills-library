@@ -1,0 +1,24 @@
+{
+  "person": {
+    "name": "Your Name",
+    "email": "you@example.com",
+    "machine_name": ""
+  },
+  "gcp": {
+    "personal_project": "your-gcp-project"
+  },
+  "logging": {
+    "enabled": false,
+    "bq_project": "",
+    "bq_dataset": "claude_memory_vault",
+    "sa_secret_name": "local-session-sync-sa-key",
+    "gcloud_config_dir": "~/.config/gcloud-vault",
+    "offset_state_dir": "~/.claude/hooks/.offsets",
+    "heartbeat_enabled": false,
+    "backup_enabled": false,
+    "gcs_backup_bucket": "",
+    "redact_secrets": true,
+    "antigravity": true,
+    "exclude_project_globs": []
+  }
+}

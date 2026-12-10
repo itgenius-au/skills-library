@@ -1,0 +1,7 @@
+{"type":"user","uuid":"fixture-user","timestamp":"2026-10-01T00:00:01.000Z","cwd":"/tmp/example","message":{"role":"user","content":"Please inspect the example."}}
+{"type":"assistant","uuid":"fixture-assistant","timestamp":"2026-10-01T00:00:02.000Z","cwd":"/tmp/example","message":{"role":"assistant","model":"fixture-model","content":[{"type":"text","text":"I will inspect it."},{"type":"tool_use","id":"tool-1","name":"Read","input":{"file_path":"/tmp/example"}}]}}
+{"type":"user","uuid":"fixture-tool-string","timestamp":"2026-10-01T00:00:03.000Z","cwd":"/tmp/example","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"tool-1","content":"output text"}]}}
+{"type":"user","uuid":"fixture-tool-array","timestamp":"2026-10-01T00:00:04.000Z","cwd":"/tmp/example","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"tool-2","content":[{"type":"text","text":"visual output"},{"type":"image","source":{"type":"base64","media_type":"image/png","data":"RkFLRQ=="}}]}]}}
+{"type":"progress","uuid":"fixture-progress","timestamp":"2026-10-01T00:00:05.000Z","cwd":"/tmp/example","message":{"content":"Working"}}
+{"type":"file-history-snapshot","uuid":"fixture-snapshot","cwd":"/tmp/example","snapshot":{"trackedFileBackups":{}}}
+{"type":"assistant","uuid":"fixture-final","timestamp":"2026-10-01T00:00:06.000Z","cwd":"/tmp/example","message":{"role":"assistant","content":"Inspection complete."}}
