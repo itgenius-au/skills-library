@@ -10,7 +10,7 @@ Runs Google's Gemini CLI (`gemini -p`) headlessly to get independent analysis fr
 
 Every call goes through a **bundled safety wrapper**, `gemini-exec.sh`, that ships in this skill's own directory, together with `review-policy.toml` (a read-only tool policy). You never hand-run raw `gemini -p`.
 
-**The wrapper pins the default model** (Google's top model at the time of writing; it has a 1M-token input window). `gemini-exec.sh` sets it in its `MODEL` variable, which is the only place model names live in this skill; do not pass `--model` for a normal review. **If your key is refused for that model** (not found, no permission, or no quota, for example on a free key), the wrapper re-runs once on the fallback model (`FALLBACK_MODEL` in the same script) and prints `::GEMINI-FALLBACK::`. The re-run gets only the time left on `--timeout` (none if under 30 s), so the call still ends inside its timeout. Only the CLI's stderr decides a refusal. A timeout, a bad key (400) or a busy server (503) never falls back. An explicit `--model` is never swapped. Gemini CLI has no effort/thinking flag, so the model's built-in thinking is what you get; "reasoning effort high" in this skill is prompt framing, not a settable knob.
+**The wrapper pins the fast default model; `--deep` runs the deeper, higher-cost model.** `gemini-exec.sh` sets `DEFAULT_MODEL`, `DEEP_MODEL`, and `FALLBACK_MODEL` near the top of the script (the only place model names live in this skill). No skill adds `--deep` on its own, whatever the subject: pass `--deep` only when the user asks for it by name, and do not pass `--model` for a normal review. **If your key is refused for the `--deep` model** (not found, no permission, or no quota, for example on a free key), the wrapper re-runs once on `FALLBACK_MODEL` and prints `::GEMINI-FALLBACK::`. The re-run gets only the time left on `--timeout` (none if under 30 s), so the call still ends inside its timeout. Only the CLI's stderr decides a refusal. A timeout, a bad key (400) or a busy server (503) never falls back. An explicit `--model` wins over `--deep` and is never swapped. Gemini CLI has no effort/thinking flag, so the model's built-in thinking is what you get; "reasoning effort high" in this skill is prompt framing, not a settable knob.
 
 ## Core Principle: Verify Empirically, Don't Trust Docs
 
@@ -146,12 +146,13 @@ Placeholders (used throughout this skill):
 `gemini-exec.sh` always runs `gemini -p` underneath with these flags baked in, so you never type them yourself:
 - the prompt - built from your `--prompt-file` (or `-- "PROMPT"`); anything given via `--stdin-file` is added on stdin after the prompt.
 - `--approval-mode default` - Gemini's normal mode. In a headless run it can read files and list and search the workspace.
-- `--policy <SKILL_DIR>/review-policy.toml` - the read-only review policy bundled with this skill. It denies the shell, file-write, edit and memory tools by name, so Gemini cannot use them. It also denies Google web search: that tool can loop on HTTP 500 retries for a whole panel time budget and return nothing.
-- `-m` (the default model, override with `--model`) - review model. A refused default falls back once to the fallback model, inside the same `--timeout`. The wrapper prints `::GEMINI-MODEL:: <id>` on stderr: the model that actually ran.
+- `--policy <SKILL_DIR>/review-policy.toml` - the read-only review policy bundled with this skill. It denies the shell, file-write, edit, memory, and sub-agent tools by name, so Gemini cannot run commands, write files, or spawn sub-agents. It also denies Google web search: that tool can loop on HTTP 500 retries for a whole panel time budget and return nothing.
+- `-m` (the default model, `--deep` for the deeper model, or `--model <id>` to override) - review model. A refused `--deep` model falls back once to `FALLBACK_MODEL`, inside the same `--timeout`. The wrapper prints `::GEMINI-MODEL:: <id>` on stderr: the model that actually ran.
 - `-o text` - plain text output (no JSON, no formatting artifacts).
 - `--skip-trust` - trust the workspace for this session. Needed: in a folder Gemini has not trusted (for example a fresh worktree), headless runs otherwise change behaviour or abort with no useful output.
 - `--dir <PROJECT_DIR>` - sets Gemini's workspace (its cwd) so it can read the files under review.
 - stdin is your `--stdin-file`, or `/dev/null` when you omit it, so the wrapper never blocks waiting on stdin.
+- escapes `@` characters in the prompt and `--stdin-file` with a backslash (`\@`), because the Gemini CLI interprets an unescaped `@token` as a file include and aborts if it cannot open it. The caller's file is not modified.
 - `--timeout` - a hard ceiling in seconds (default 600; exit 124 on timeout).
 
 Keep the `2>&1` in your invocation so the wrapper's own errors (missing key, bad `--dir`, timeout) land in the same output file you read.
@@ -304,7 +305,7 @@ Confirm `GEMINI_API_KEY` is set in the environment the wrapper will run in. The 
 
 ### 3. Check for GEMINI.md
 
-Check whether `GEMINI.md` exists in the target project. If it does not, warn once - "No GEMINI.md found; want me to create one based on CLAUDE.md?" - and offer to draft one from the project's `CLAUDE.md`. Do NOT block the review on this: a missing `GEMINI.md` is a nudge, not a gate.
+Check whether `GEMINI.md` exists in the target project (the directory you will `cd` into for the review). If it does not exist and `.claude/CLAUDE.md` (or `CLAUDE.md`) exists, offer to create a relative symlink (`ln -s .claude/CLAUDE.md GEMINI.md`, or `ln -s CLAUDE.md GEMINI.md`) in your worktree after the review rather than drafting a separate `GEMINI.md` copy that drifts from `CLAUDE.md` (and check that `AGENTS.md` is likewise a relative symlink to `.claude/CLAUDE.md` or `CLAUDE.md`). Do NOT block the review on this, and never mutate another checkout outside your active worktree.
 
 ### 4. Build and Execute the Prompt
 
@@ -449,7 +450,7 @@ Multiple independent models reviewing the same code catch more issues than any s
 
 ### Model Selection
 
-The default and fallback models are the `MODEL` and `FALLBACK_MODEL` variables near the top of `gemini-exec.sh`. That is the only place to change them; this file deliberately names no version, because versions rot. The default is Google's top model, with a 1M-token input window and built-in thinking. The fallback is a faster model that a free key is more likely to be allowed to call. Older builds are several generations behind and a last resort.
+The default, deep, and fallback models are the `DEFAULT_MODEL`, `DEEP_MODEL`, and `FALLBACK_MODEL` variables near the top of `gemini-exec.sh`. That is the only place to change them; this file deliberately names no version, because versions rot. The default is Google's fast model; `--deep` selects the deeper, higher-cost model (with automatic fallback to `FALLBACK_MODEL` if refused). Older builds are several generations behind and a last resort.
 
 To check for a newer model, list what your key can call: `GET https://generativelanguage.googleapis.com/v1beta/models` with your key in the `x-goog-api-key` header, then test one short call before you change the pin.
 
@@ -476,6 +477,8 @@ AI Studio API key free tier: about 1,000 requests/day. Sufficient for review use
 - **Exit 0 but an empty output file**: a failed leg, not a clean one. The wrapper hides stderr on success. Re-run once; if it is empty again, mark the review unavailable.
 - **`JavaScript heap out of memory` inside the CLI** on one particular input: re-run once; if it dies the same way, mark the review unavailable (a larger `NODE_OPTIONS=--max-old-space-size` did not help in testing)
 - **503 / UNAVAILABLE / "high demand"**: retry once after ~30s; if it still fails, surface the failure rather than guessing
+- **`::GEMINI-TIMEOUT::` on a small diff, with `"Ripgrep is not available. Falling back to GrepTool."` in the output**: check two causes before naming one: host memory (`MemAvailable` and swap) and the slow grep fallback (`command -v rg`). On a memory-tight host without `rg`, the fallback grep can exhaust the 600 s default; run in the background with `--timeout 1200` (and run panel legs two at a time if memory is tight) or mark the leg unavailable if the re-run also times out.
+- **Grounded/doc review marks unverified guesses `VERIFIED`**: treat a `VERIFIED` tag from Gemini as a claim, not proof. Before reporting a deciding fact (pricing, licence, eligibility, package availability), read and quote the live source yourself, and surface any disagreement between reviewers.
 - **Large codebase**: scope to specific files/directories rather than whole-repo review
 - **Gemini disagrees with Claude**: present both perspectives - the disagreement itself is valuable signal
 - **Gemini hallucinates file paths**: cross-check all file:line references before presenting to the user

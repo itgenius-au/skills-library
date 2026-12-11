@@ -341,6 +341,45 @@ def test_a_failed_git_read_is_not_clean(repo):
     assert r.returncode == 1, r.stdout + r.stderr
 
 
+GCLOUD = "gcloud secrets versions access latest "
+
+
+@pytest.mark.parametrize("line", [
+    GCLOUD + "--secret=service-api-token --project=x",  # secret-scan: allow (test fixture)
+    '["gcloud", "secrets", "versions", "access", "latest", "--secret=service-api-token"]',
+    GCLOUD + '--secret="service-api-token"',  # secret-scan: allow (test fixture)
+    "Run `" + GCLOUD + "--secret=service-api-token` first.",  # secret-scan: allow (test fixture)
+])
+def test_a_secret_name_in_a_gcloud_secrets_command_is_not_reported(repo, line):
+    write_and_stage(repo, "run.sh", line + "\n")
+    r = scan(repo, "--base", "HEAD")
+    assert r.returncode == 0, r.stdout
+
+
+@pytest.mark.parametrize("line", [
+    "jwt encode --secret=correct-horse-battery-staple",  # secret-scan: allow (test fixture)
+    "--secret=service-api-token",  # secret-scan: allow (test fixture)
+    "jwt encode --secret=correct-horse-battery-staple  # see secrets.md",  # secret-scan: allow (test fixture)
+    "mytool secret --secret=correct-horse-battery-staple",  # secret-scan: allow (test fixture)
+    GCLOUD + '--secret="copper-willow Orbit7"',  # secret-scan: allow (test fixture)
+    GCLOUD + '--secret="copper-willow)"',  # secret-scan: allow (test fixture)
+    GCLOUD + "--secret=Tr0ub4dor3xyz",  # secret-scan: allow (test fixture)
+    GCLOUD + "--secret=550e8400-e29b-41d4-a716-446655440000",  # secret-scan: allow (test fixture)
+    GCLOUD + '--secret="abcdefghijklmnop"',  # secret-scan: allow (test fixture)
+    GCLOUD + "--secret=Service-Api-Token",  # secret-scan: allow (test fixture)
+    GCLOUD + "--secret=oauth2-client-key",  # secret-scan: allow (test fixture)
+    GCLOUD + "--SECRET=service-api-token",  # secret-scan: allow (test fixture)
+    GCLOUD + "--client-secret=abc-def-ghi",  # secret-scan: allow (test fixture)
+    GCLOUD + "--api-secret=abc-def-ghi",  # secret-scan: allow (test fixture)
+    GCLOUD + "secret=service-api-token",  # secret-scan: allow (test fixture)
+])
+def test_anything_else_behind_a_secret_flag_stays_reported(repo, line):
+    write_and_stage(repo, "run.sh", line + "\n")
+    r = scan(repo, "--base", "HEAD")
+    assert r.returncode == 2, r.stdout
+    assert "Generic secret assignment" in r.stdout
+
+
 def test_added_line_that_looks_like_a_file_header_does_not_stop_the_scan(repo):
     write_and_stage(repo, "count.cpp", "++ attempts;\nclient_secret = \"" + LETTERS_SECRET + "\";\n")
     r = scan(repo, "--base", "HEAD")

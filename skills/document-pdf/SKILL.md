@@ -56,7 +56,7 @@ python3 "${CLAUDE_SKILL_DIR}/scripts/build_pdf.py" <source.md> <out.pdf>
 - The default is A4 with "Page X of Y" in the footer. `--letter` gives US Letter. `--no-page-numbers` removes the footer.
 - Relative image paths resolve from the source file's folder.
 - No engine? Read [references/toolchain.md](references/toolchain.md) for setup per OS and the known gotchas.
-- **Name by version**: `<Title> - v<N>.pdf`. Never overwrite a version someone has already seen. In a pack, prefix files `00-`, `01-`... in reading or signing order.
+- **Name by version**: `<Title> - v<N>.pdf`, the same title for every version. Never overwrite a version someone has already seen. No status words in a draft name ("For review", "FINAL", "LEAN"): the folder shows the status (Step 7). Only the signed copy takes a suffix, `- EXECUTED` ([references/signing-documents.md](references/signing-documents.md), Record). In a pack, prefix files `00-`, `01-`... in reading or signing order.
 
 ### Step 5: Verify gate (every build)
 
@@ -82,14 +82,29 @@ python3 "${CLAUDE_SKILL_DIR}/scripts/verify_pdf.py" <out.pdf> --expect "<fact 1>
 ### Step 7: Deliver (draft, don't send)
 
 - **Shared drive or folder**: upload a new file for each version. Some services keep a cached preview of the first upload when you update a file in place, so readers see old text. Compare a checksum of the uploaded file with the local one.
+- **Draft folder hygiene**: never put drafts loose in a folder the recipient already uses. Make one subfolder per matter, `YYMM <Matter>` (the month of the first upload; reuse it after that), and keep only the current version of each document directly in it. After each new upload verifies, move the version it replaces (and only a file you uploaded) to `Superseded drafts` inside it (move, never delete: the link stays the same). If the move fails, leave both in place and say so in the report. Review notes go in `Review notes`, and only when the folder is not shared externally. If a pack goes out merged into one PDF, file the merged file, not its parts.
 - **Email**: create a draft (not a sent message) with the PDF attached. Read the draft back and check the attachment byte for byte.
 - **E-sign**: see [references/signing-documents.md](references/signing-documents.md).
 - **Report in chat**: files, version, page count, gate result, and what is waiting on whom.
 
+## Shrink a scanned PDF for upload
+
+When a portal has a file-size limit and a scan is too big, use `shrink_scanned_pdf.py`. Needs poppler (`pdftoppm`, `pdfimages`) plus `pillow` and `img2pdf`: add `pillow img2pdf` to the venv from [references/toolchain.md](references/toolchain.md) and run the script with that venv's `python` (PEP 668).
+
+```bash
+~/.venvs/document-pdf/bin/python "${CLAUDE_SKILL_DIR}/scripts/shrink_scanned_pdf.py" <in.pdf> <out.pdf>   # --dpi 200 --threshold 245 --retry-threshold 160 --max-black 0.12
+```
+
+- **It checks `pdfimages -list` first.** Pages that are already 1-bit CCITT scans get BIGGER when re-rendered as greyscale or JPEG. If every page is one, it says so and stops after the render (exit 3, nothing written). Keep the original. In a mixed file those pages are re-rendered at 200 dpi and never fall back to JPEG.
+- **Per page:** render at 200 dpi (`pdftoppm -gray -aa no -aaVector no -cropbox`, so a cropped scan keeps its crop), threshold at 245 so faint dot-matrix text survives, write a CCITT Group 4 TIFF. Over 12% black: retry at 160. Still over: a greyscale JPEG for that page. `img2pdf` joins the pages.
+- **It reports** the before and after size and each page's choice. The output name must be new (an existing file is never replaced, even one that appears during the build: exit 2). A result that is not smaller is not written (exit 3): keep the original.
+- **Exit codes:** 0 done; 1 a tool or library failed, or the output folder cannot be written (the message names it, nothing is left at the output name: fix that, or keep the original; a `WARNING` names a staging file to delete by hand); 2 a missing tool or library, or a bad argument (never a silent pass); 3 no smaller file written.
+- **Before you hand the file over, view the certificate, stamp and receipt pages at readable size.** Thresholding can drop a faint stamp or a pale seal. Read each page's reported threshold: a page at 160 lost detail that 245 kept, so keep the original (or send that page another way) rather than lower the threshold further.
+
 ## Other inputs
 
 - **Evidence bundles and exhibit packs** (claims, disputes, KYC, auditors): [references/evidence-bundles.md](references/evidence-bundles.md).
-- **A third party's Word file, or a government form**: never rebuild it. See "Inputs you must not rebuild" in [references/signing-documents.md](references/signing-documents.md).
+- **A third party's Word file, or a government form**: never rebuild it. See "Inputs you must not rebuild" in [references/signing-documents.md](references/signing-documents.md). No LibreOffice on the host (and no sudo)? See "A third party's `.docx` without LibreOffice" in [references/toolchain.md](references/toolchain.md).
 - **Editing an existing PDF** (merge, split, fill a form, extract): use a PDF editing skill or tool. Merging exhibits is covered in the evidence-bundles reference. To change an answer on a flattened third-party form (no fillable fields), follow [references/edit-existing-pdf.md](references/edit-existing-pdf.md).
 
 ## Why each rule exists

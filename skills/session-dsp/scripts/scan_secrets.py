@@ -65,6 +65,18 @@ def code_ref_core(val):
     return re.sub(r"(\\[nrt])+$", "", val).rstrip("`'\",;)]}")
 
 
+def is_secret_name_flag(line, m):
+    """--secret=<lowercase-hyphen-name> after the word `secrets` on the line: read as a secret name, not a value.
+
+    A quoted value must match whole, up to its closing quote; only an unquoted one drops a trailing wrapper.
+    """
+    start, val, quote = m.start("key"), m.group("val"), m.group("quote")
+    closed = not quote or line.startswith(quote, m.end("val"))
+    return (m.group("key") == "secret" and line[start - 2:start] == "--"
+            and SECRETS_WORD.search(line, 0, start) is not None
+            and closed and SECRET_NAME.fullmatch(val if quote else code_ref_core(val)) is not None)
+
+
 def field_name(s):
     """Case and - or _ do not matter: `ACCESS_TOKEN = "access-token"` names a field and holds no secret."""
     return s.lower().replace("-", "_")
@@ -73,6 +85,8 @@ def field_name(s):
 ALLOW_FILE = re.compile(r"(?i)\.(example|sample|template|dist)$")
 HUNK = re.compile(r"@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 DIFF_FLAGS = ("-U0", "--no-color", "--no-ext-diff", "--src-prefix=a/", "--dst-prefix=b/")
+SECRET_NAME = re.compile(r"[a-z]+(?:-[a-z]+)+")
+SECRETS_WORD = re.compile(r"\bsecrets\b")
 DOTENV = re.compile(r"(?i)(^|/)\.env(\.(local|development|production|staging|test))?$")
 
 
@@ -137,6 +151,8 @@ def scan_diff(diff_text):
                         if PLACEHOLDER.search(m.group(0) + (val or "")):
                             continue
                         if val:
+                            if is_secret_name_flag(line, m):
+                                continue
                             quote = m.group("quote")
                             if quote:
                                 literal = val.removesuffix("\\") if len(quote) == 2 else val

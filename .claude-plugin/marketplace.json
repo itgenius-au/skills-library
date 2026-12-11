@@ -6,7 +6,7 @@
   },
   "metadata": {
     "description": "Public Claude Code skills from itGenius: the full house dev process (brainstorm, plan, build, verify, deploy, wrap), multi-model review, session and repo hygiene, VM operations, executive summaries, checked PDFs, copy humanizing, a daily morning brief, and checked write layers for Google Chat and Asana.",
-    "version": "1.6.0"
+    "version": "1.7.0"
   },
   "plugins": [
     {

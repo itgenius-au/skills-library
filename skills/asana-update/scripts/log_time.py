@@ -19,6 +19,7 @@ import subprocess
 import sys
 from datetime import date as date_cls
 
+import _asana
 from _asana import add_token_args, fetch_token, request, task_url, extract_task_gid, token_request
 
 
@@ -31,6 +32,7 @@ def main():
                    help="YYYY-MM-DD (default: today)")
     p.add_argument("--dry-run", action="store_true")
     add_token_args(p)
+    _asana.add_approved_arg(p)
     args = p.parse_args()
     token_kwargs = token_request(args)
 
@@ -38,6 +40,8 @@ def main():
     if args.dry_run:
         print(json.dumps(payload, indent=2))
         return
+
+    _asana.write_gate(args)
 
     task_gid = extract_task_gid(args.task)
     try:

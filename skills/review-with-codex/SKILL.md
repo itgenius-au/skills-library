@@ -53,10 +53,14 @@ For a review of a change you are building (a single pass, or any diff review), u
 <SKILL_DIR>/snapshot-review.sh --repo <PROJECT_DIR> --sha <checkpoint sha> --prompt-file <SCRATCH>/review-prompt.md --out <SCRATCH>/codex-out.txt --effort high --timeout 600
 ```
 
-Commit a checkpoint first. In the prompt, tell Codex the files are in its working folder, the diff is `change.diff`, and the ask is in your plan. Add `--ref <dir>` once per reference folder and `--base <ref>` for a branch other than `origin/main`.
+Commit a checkpoint first. In the prompt, tell Codex the files are in its working folder, the diff is `change.diff`, and the ask is in your plan. Add `--ref <dir>` once per reference folder, `--base <ref>` for a branch other than `origin/main`, and `--model <id>` to pass a specific model to `codex-exec.sh`.
 
+- **`snapshot-review.sh` defaults to `--effort high`, not `xhigh`.** The `xhigh` default belongs to `codex-exec.sh` called directly. `high` fits a quick one-pass review of a small change; for any other review pass `--effort xhigh`, and check the `reasoning effort:` line near the top of the out file before reporting the review.
+- **Avoid whole-tree snapshots on repos with sensitive/customer data.** `snapshot-review.sh` copies the whole tree, so runbooks and rule files outside the diff reach Codex. Use the redacted export in `review-swarm`'s `references/redaction-and-privacy.md` (rule 6) instead. When a change touches only a few files in an otherwise sensitive repo, you can build a minimal scratch repo (`git init` in an empty scratch folder, commit base copies of only those changed files, commit the new copies, verify 0 sensitive hits in both commits, run `snapshot-review.sh` with no `--ref` into the sensitive repo, and delete both the scratch repo and printed copy path afterward). If you also pass that scratch repo to `review-swarm` `quick_swarm.py --repo`, add a local `origin` remote first (`git -C <scratch repo> remote add origin <scratch repo>`) because `snapshots.sh` runs `git ls-remote --heads origin`.
+- **If the output ends with `::CODEX-MODEL-UNSUPPORTED::`**, the ChatGPT account cannot use the default model: re-run with `--model <fallback>` (the marker names `FALLBACK_MODEL` from `codex-exec.sh`).
 - **`--sha` takes the full 40-character SHA.** A short SHA stops at once with `not a commit` (exit 2).
 - **Tests in the snapshot need a named interpreter and two flags.** The Codex sandbox is read-only and its system `python3` may have no pytest. If the prompt asks Codex to run tests, name an interpreter that has pytest and the exact command `<python> -B -m pytest -p no:cacheprovider --capture=sys <path>`, and say the review goes on from the code if the run fails. Without this, Codex can stop and return no verdicts at all.
+- **Tests that need a temp folder fail in the snapshot sandbox.** The read-only sandbox has no usable temp directory, so tests using `tempfile.TemporaryDirectory()` error with "No usable temporary directory found". Run the suite yourself outside the sandbox first, state the result in the prompt ("the master agent ran N tests outside the sandbox, all pass"), and tell Codex not to run them and to finish a static review.
 
 ## Mandatory invocation rules (apply to every call)
 
@@ -281,11 +285,10 @@ If auth fails, run `codex login`.
 
 ### 3. Check for AGENTS.md
 
-Check if `AGENTS.md` exists in the target project directory. This file gives Codex project-specific context (like CLAUDE.md does for Claude).
+Check if `AGENTS.md` exists in the target project directory. Keeping `AGENTS.md` at the repo root as a git-tracked relative symlink to `.claude/CLAUDE.md` (or `CLAUDE.md`) lets Codex and Claude Code read one file without drift.
 
-- If it exists: Codex picks it up automatically
-- If it does not exist: warn once: "No AGENTS.md found in this project. Codex will work without project context. Want me to create one based on CLAUDE.md?"
-- If the user says yes: read the project's CLAUDE.md and craft an AGENTS.md adapted for Codex's conventions. Don't block the review - create it after.
+- If it exists: Codex picks it up automatically.
+- If it is missing and `.claude/CLAUDE.md` (or `CLAUDE.md`) exists: offer to create the relative symlink (`ln -s .claude/CLAUDE.md AGENTS.md`, or `ln -s CLAUDE.md AGENTS.md`) in your worktree after the review; never draft a separate `AGENTS.md` copy, and never mutate another checkout outside your active worktree. Do not block the review on this.
 
 ### 4. Build and Execute the Prompt
 
@@ -392,7 +395,7 @@ Codex has two independent dials: the **sandbox** (what a command is physically a
 | `full` | `--sandbox workspace-write` + network | cwd + `/tmp` | yes | run the full suite/build that needs the network |
 | `danger` | `-s danger-full-access` | anywhere | yes | last resort: suite also writes outside the workspace |
 
-Two extra flags: `--net` forces network access on (and upgrades a bare `--mode review` to `full`, since network needs workspace-write); `--add-dir DIR` (repeatable) adds an extra writable directory for a suite that writes to a sibling path.
+Two extra flags: `--net` forces network access on (and upgrades a bare `--mode review` to `inspect`, since network needs workspace-write); `--add-dir DIR` (repeatable) adds an extra writable directory for a suite that writes to a sibling path.
 
 **Default to `--mode review`.** It is the safest tier and prevents an entire class of accident: a review running with write access can accidentally mutate the very repo it is reviewing (a setup or migration script triggered mid-review has corrupted repos this way). Read-only makes that structurally impossible, and Codex can still run `git diff`, `cat`, `grep` under it, so most reviews never need to leave it.
 
@@ -404,7 +407,9 @@ Two extra flags: `--net` forces network access on (and upgrades a bare `--mode r
 
 **When to go past `review`:** bump to `inspect`/`full` for any review that must run the suite or hit live APIs, remotes, public URLs, or DNS - that is, prompts mentioning `live`, `verify`, `audit`, `API`, `logs`, `production state`. Pure code/plan critique stays at `review`.
 
-**Scratch-file footgun:** any write-capable tier (`inspect` / `full` / `danger`) lets Codex write files into the review directory. If that repo has an auto-commit hook, those scratch files can be committed as a `wip` and pushed to a shared branch. Prefer `--mode review` when no file writes are intended. If you must use a write tier, tell Codex in the prompt to write scratch to `/tmp`, and `git status` the review repo afterward before any commit or push.
+**Scratch-file and write-tier footgun:** any write-capable tier (`inspect` / `full` / `danger`) lets Codex modify files in the review directory. It can revert a file you regenerated (for example running a generator test then patching the file back to `HEAD`), leave `test_*` / `debug_*` scratch files behind, or trigger a repo's auto-commit hook that sweeps dirty files into a `wip` commit. Prefer `--mode review` when no file writes are intended. If you must use a write tier, commit your edits before the review, do not edit the tree while it runs, tell Codex in the prompt to write scratch to `/tmp`, and check `git status` and `git diff` afterward before any commit or push.
+
+> **A write tier cannot install a dependency or reach external credentials.** The sandbox blocks network and host credential folders; pre-install dependencies (or pass `--net` where appropriate) and run credentialed or live-host steps yourself.
 
 ### Non-git directories
 
@@ -428,7 +433,7 @@ Codex sees a curated picture of the session rather than the raw transcript. That
 - **Wedged with no output (`::CODEX-WEDGED::`, rc 124)**: model/auth **handshake hang**. The wrapper already killed it after `--first-output` seconds. Relaunch attached (foreground) so the startup failure is visible; never passively wait on a background run.
 - **Hard timeout (`::CODEX-TIMEOUT::`, rc 124)**: the run exceeded `--timeout`. Scope the review smaller (specific files/dirs) or raise `--timeout`.
 - **`Could not resolve host` / `Operation not permitted` / `Read-only file system` mid-review**: the **sandbox** blocked it, not a code bug. Re-run at `--mode inspect`/`full`/`danger`; see the Sandbox decision tree. Never report a sandbox denial as a finding.
-- **`model not supported when using Codex with a ChatGPT account`**: the pinned model isn't available on the ChatGPT-account auth path. Pass `--model <id>` with an older flagship your plan supports.
+- **`model not supported when using Codex with a ChatGPT account` (`::CODEX-MODEL-UNSUPPORTED::`)**: the pinned model isn't available on the ChatGPT-account auth path. Pass `--model <id>` with the fallback model named by `::CODEX-MODEL-UNSUPPORTED::` (or an older flagship your plan supports).
 - **Large codebase**: scope to specific files/directories rather than whole-repo review
 - **Codex disagrees with Claude**: present both perspectives - the disagreement itself is valuable signal
 - **Codex hallucinates file paths**: cross-check all `file:line` references before presenting to the user

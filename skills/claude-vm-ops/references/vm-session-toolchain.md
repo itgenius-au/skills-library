@@ -1,0 +1,13 @@
+# Claude VM: toolchain traps for build and review sessions
+
+Applies to every `claude-N` account on the shared VM.
+
+- **`uv`, `codex` and `gemini` live in `~/.local/bin`, which is not on the default `PATH`.** `command -v uv` prints nothing until you run `export PATH="$HOME/.local/bin:$PATH"`. A "not found" is a PATH miss, not a missing tool. Re-check with the export before you say a review leg is unavailable. A nested call (a test that runs `uv`) needs `uv` on `PATH` too: use a literal full `PATH=` for the whole suite.
+- **`claude` is system-wide at `/usr/bin/claude`.** A script that hardcodes `~/.local/bin/claude` fails with exit 127 on accounts where it does not exist.
+- **`/tmp` is shared by every account.** A fixed file name can belong to another user or session. A failed write to a shared name followed by `gh pr create --body-file` once published another user's stale body on a different PR. Rules: make a unique, task-named directory first (for example `/tmp/<task>-<pr>/`) and use a 0700 directory under `~` for anything with customer data or tokens. If a write errors, stop and do not run the command that consumes the file. After any `--body-file` or `-F` publish, read the body back (`gh pr view --json body`). A write to a name another session of the same account made silently overwrites it.
+- **A fresh worktree has no virtualenv.** The first `uv run --extra dev ...` syncs one (slow once). Run gates from the worktree, not from another checkout.
+- **Override `UV_CACHE_DIR` when a test hardcodes a shared cache path** that another account owns (`Permission denied` is then a shared-box error, not a real failure): `export UV_CACHE_DIR=/tmp/<account>-uv-cache`.
+- **A scratch Postgres 16 is installed at `/usr/lib/postgresql/16/bin`, not on `PATH`.** The session scratchpad path is longer than the Unix socket limit (107 bytes). Start it TCP-only with an empty socket directory: `pg_ctl -D <datadir> -o "-p <port> -c unix_socket_directories= -c listen_addresses=127.0.0.1" -l <log> start`.
+- **`shellcheck` may not be installed globally.** To run lint/test checks locally when `shellcheck` is missing, make a throwaway virtualenv with a unique path, install `shellcheck-py` (and `pytest` / `pyyaml` if needed) into it, put its `bin` first on `PATH`, and delete the virtualenv after.
+- **The Codex login is per OS user** (`~/.codex/auth.json`). A user without it gets HTTP 401 on every Codex call, and the run changes no files. Fix: `codex login --device-auth`, then the owner approves the code (a credential and billing choice: ask first).
+- **A worktree-isolated session refuses compound git or `gh` commands** (a variable in a path, `cd ... &&` chains, `$(...)`). Use one plain command per call and literal paths.

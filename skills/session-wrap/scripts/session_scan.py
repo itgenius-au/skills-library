@@ -12,7 +12,6 @@ bounded digest.
 The bash wrapper (session-scan.sh) resolves git/worktree facts and passes them in;
 this core is pure and testable. Run `--self-test` for the positive + per-vector
 negative controls.
-
 """
 
 from __future__ import annotations
@@ -30,7 +29,7 @@ import tempfile
 # --- signal patterns -------------------------------------------------------
 
 # Explicit directives fire at n=1, matched on USER-role genuine turns only.
-# Conservative set: favour precision over recall (tune against sample transcripts).
+# Conservative set: favour precision over recall (tune from real wraps).
 DIRECTIVE_PATTERNS = [
     r"from now on",
     r"going forward",
@@ -66,7 +65,7 @@ DIRECTIVE_PATTERNS = [
     r"\bwho asked (?:you )?for\b",
     r"\bthat['’]?s not what i (?:asked|wanted)\b",
     r"\bnot what i (?:asked for|wanted)\b",
-    # Typed while a turn was running, for example: "Why didn't you follow the format?
+    # Typed while a turn was running: "Why didn't you follow the format?
     # You're supposed to put the link inline."
     # The user states the rule the agent broke, or asks why it was skipped.
     # The "supposed to" form needs an action verb, so "you're supposed to get an email" is
@@ -81,9 +80,9 @@ DIRECTIVE_PATTERNS = [
     # explaining why you didn't ..." and "let me explain why you didn't ..." are not asks).
     r"\b(?:(?:tell|show) me|(?:please|can you|could you|would you)(?: (?:just|kindly|also|now))? explain) "
     r"why you (?:didn['’]?t|did not)\b",
-    # Each is anchored on a verb phrase that states a standing change, so chatter like
-    # "turn the heat into a skillet" (skill\b rejects skillet) or "let's focus on
-    # tidying five files at a time" stays quiet.
+    # Catches short directive turns. Each is anchored on a verb phrase
+    # that states a standing change, so chatter like "turn the heat into a skillet"
+    # (skill\b rejects skillet) or "let's focus on cleaning up five at a time" stays quiet.
     r"\b(?:turn|convert|make) [\w' -]{1,60}? into an? (?:[\w-]+ )?skill\b",
     r"\b(?:they|you) should (?:actually |really |literally )?(?:run|use|do|follow)\b",
     r"\bi meant\b.{0,80}?\b(?:run|use|do|not just)\b",
@@ -134,8 +133,41 @@ WHOLE_INJECTION_PREFIXES = (
 
 
 def slugify(path: str) -> str:
-    """Every '/' and every '.' in the absolute path becomes '-'."""
-    return re.sub(r"[/.]", "-", path)
+    """Claude Code's project-folder slug: EVERY non-alphanumeric character of the absolute
+    path becomes '-' (C:/walsk -> C--walsk, a_b c+d -> a-b-c-d)."""
+    return re.sub(r"[^A-Za-z0-9]", "-", path)
+
+
+def norm_path(p) -> str:
+    """Compare-ready path: backslashes to '/', no trailing '/', drive letter lower-cased.
+    Windows transcripts hold cwd as C:\\walsk while the scanner's paths are C:/walsk."""
+    if not p:
+        return ""
+    p = str(p).replace("\\", "/")
+    if len(p) > 1 and p[1] == ":":
+        p = p[0].lower() + p[1:]
+    return p.rstrip("/") if len(p) > 1 else p
+
+
+def path_within(cwd, root) -> bool:
+    """True when cwd is root or inside it (separator and drive-letter-case insensitive)."""
+    c, r = norm_path(cwd), norm_path(root)
+    if not c or not r:
+        return False
+    return c == r or c.startswith(r + "/")
+
+
+def path_byte_variants(path: str):
+    """Byte forms of a path as it can appear in raw JSONL: as given, forward-slash, plain
+    backslash and JSON-escaped backslash (C:\\\\walsk), each with both drive-letter cases."""
+    fwd = str(path).replace("\\", "/")
+    forms = {str(path), fwd, fwd.replace("/", "\\"), fwd.replace("/", "\\\\")}
+    if len(fwd) > 1 and fwd[1] == ":":
+        for f in list(forms):
+            if len(f) > 1 and f[1] == ":":
+                forms.add(f[0].upper() + f[1:])
+                forms.add(f[0].lower() + f[1:])
+    return [f.encode("utf-8", "replace") for f in forms if f]
 
 
 def iter_records(path: str):
@@ -143,8 +175,8 @@ def iter_records(path: str):
 
     A human queued prompt is yielded as a user record (normalize_queued_turn). When
     the same prompt is later delivered as a normal user record, that delivery is
-    skipped, so one message never counts twice (the usual Claude Code
-    transcript dedupe rule). A queued prompt with no later delivery is still counted.
+    skipped, so one message never counts twice (the usual Claude Code transcript
+    dedupe rule). A queued prompt with no later delivery is still counted.
     """
     pending = collections.Counter()
     try:
@@ -207,7 +239,7 @@ def _user_text_key(obj: dict) -> str:
 def normalize_queued_turn(obj):
     """A message the user sends while the agent is mid-turn is stored as an attachment
     record (`attachment.type == "queued_command"`), not a `type: user` record, so every
-    user-turn check dropped it (for example "Make that part of the instructions in
+    user-turn check dropped it (e.g. "Make that part of the instructions in
     the future" was missed). Rewrite a HUMAN queued prompt as a plain user record; leave
     everything else (task notifications, non-human origins) untouched."""
     if not isinstance(obj, dict) or obj.get("type") != "attachment":
@@ -310,7 +342,7 @@ def tool_error_strings(obj: dict):
 
 
 # Tool errors that are harness noise, not friction worth a lesson: worktree-isolation
-# guard refusals and MCP re-auth prompts (in practice most INFERRED "repeated tool
+# guard refusals and MCP re-auth prompts (most INFERRED "repeated tool
 # error" lines were these). Matched on the normalized (lower-case) text.
 NOISE_ERROR_MARKERS = (
     "this session is isolated in the worktree",
@@ -325,7 +357,8 @@ def is_noise_error(norm: str) -> bool:
 
 def _norm_err(s: str) -> str:
     # Collapse whitespace + drop digits/paths so identical errors group.
-    s = re.sub(r"\s+", " ", s).strip().lower()
+    # Mask tokens first: lowercasing would hide the mixed case the mask looks for.
+    s = mask_secrets(re.sub(r"\s+", " ", s).strip()).lower().replace("[redacted]", REDACTED)
     s = re.sub(r"0x[0-9a-f]+|\b\d+\b", "N", s)
     return s[:200]
 
@@ -347,8 +380,40 @@ def strip_injected(txt: str) -> str:
     return cleaned
 
 
+# A one-time code, token or key pasted into a turn (for example an OAuth "<code>#<state>"):
+# any url-safe or base64 run of 32+ characters with a letter and a digit. A run with a "/" is
+# masked only when it does not start with "/" or "~" and mixes upper case, lower case and
+# digits, so a file path in an excerpt stays readable. Ensure WEAK lines do not print the
+# start of two pasted login codes.
+TOKEN_RE = re.compile(r"[A-Za-z0-9_\-+/]{32,}={0,2}")
+REDACTED = "[REDACTED]"
+ONLY_TOKENS_RE = re.compile(r"(?:\[REDACTED\][\s#.,:;'\"`=&?-]*)+")
+
+
+def _mask_token(m: re.Match) -> str:
+    s = m.group(0)
+    if not (re.search(r"[A-Za-z]", s) and re.search(r"[0-9]", s)):
+        return s
+    if "/" in s:
+        mixed = re.search(r"[A-Z]", s) and re.search(r"[a-z]", s)
+        if s.startswith(("/", "~")) or not mixed:
+            # A path: still mask any one segment that is itself a token.
+            return "/".join(TOKEN_RE.sub(_mask_token, seg) for seg in s.split("/"))
+    return REDACTED
+
+
+def mask_secrets(txt: str) -> str:
+    """Replace every long token in txt with [REDACTED]. Run it before any truncation."""
+    return TOKEN_RE.sub(_mask_token, txt)
+
+
+def only_tokens(txt: str) -> bool:
+    """True when a masked text holds nothing but [REDACTED] runs and punctuation."""
+    return bool(ONLY_TOKENS_RE.fullmatch(txt.strip()))
+
+
 def short(txt: str, n: int = 160) -> str:
-    txt = re.sub(r"\s+", " ", txt).strip()
+    txt = mask_secrets(re.sub(r"\s+", " ", txt).strip())
     return txt if len(txt) <= n else txt[: n - 1] + "…"
 
 
@@ -391,12 +456,13 @@ def resolve_seed_session(wt_path: str, sessions_dir: str) -> str | None:
     candidates = []
     for s in read_sessions(sessions_dir):
         cwd = s.get("cwd", "")
-        if cwd == wt_path or wt_path.startswith(cwd.rstrip("/") + "/") or cwd.startswith(wt_path.rstrip("/") + "/"):
+        if path_within(cwd, wt_path) or path_within(wt_path, cwd):
             candidates.append(s)
     # Prefer exact cwd match, then a live pid.
-    candidates.sort(key=lambda s: (s.get("cwd") != wt_path, not _pid_live(s.get("pid"))))
+    exact = lambda s: norm_path(s.get("cwd")) == norm_path(wt_path)
+    candidates.sort(key=lambda s: (not exact(s), not _pid_live(s.get("pid"))))
     for s in candidates:
-        if s.get("cwd") == wt_path and _pid_live(s.get("pid")):
+        if exact(s) and _pid_live(s.get("pid")):
             return s.get("sessionId")
     for s in candidates:
         if _pid_live(s.get("pid")):
@@ -404,14 +470,14 @@ def resolve_seed_session(wt_path: str, sessions_dir: str) -> str | None:
     # No live pid: fall back to an exact-cwd match if present (may be this session
     # mid-write before its sessions/ file lists a stable pid).
     for s in candidates:
-        if s.get("cwd") == wt_path:
+        if exact(s):
             return s.get("sessionId")
     return None
 
 
 SUSPECT_BYTES = 200 * 1024
 # SCAN-SUSPECT also needs this many typed user turns in the seed transcript. Calibrated
-# on a few hundred local transcripts over 200 KB: most of those with 0 evidence had
+# Large transcripts often only have
 # fewer than 5 typed turns (autonomous "go" sessions), where 0 evidence is expected.
 SUSPECT_MIN_TYPED_TURNS = 5
 # A user turn shorter than this ("go", "yes", "ok do it") is an ack, not a typed turn.
@@ -486,7 +552,10 @@ def weak_typed_turns(paths):
                 continue
             authored = " ".join(strip_injected(t) for t in text_blocks(obj)).strip()
             if len(authored) >= WEAK_MIN_CHARS:
-                out.append((path, ln, " ".join(authored.split())[:120]))
+                masked = mask_secrets(" ".join(authored.split()))
+                if only_tokens(masked):
+                    continue   # a pasted code or token alone: nothing to quote
+                out.append((path, ln, masked[:120]))
                 if len(out) >= WEAK_MAX_LINES:
                     return out
     return out
@@ -507,15 +576,35 @@ def find_session_files(projects_dir: str, session_id: str | None) -> list[str]:
     return sorted(hits, key=lambda p: (os.path.getmtime(p), p))
 
 
-def candidate_dirs(projects_dir: str, wt_path: str, main_path: str, parent_path: str):
+def _fold_case() -> bool:
+    """Windows and macOS file systems are case-insensitive, and Claude Code keeps the case the
+    folder was created with (C--walsk, but c--Users-... for another checkout)."""
+    return sys.platform in ("win32", "cygwin", "msys", "darwin")
+
+
+def candidate_dirs(projects_dir: str, wt_path: str, main_path: str, parent_path: str,
+                   extra_paths=()):
+    """Existing project folders for the worktree, the main checkout, the parent orchestrator
+    and every extra path (cwd, every `git worktree list` entry). Only folders whose slug is
+    derived from one of those paths are returned - never the other projects."""
+    try:
+        names = os.listdir(projects_dir)
+    except OSError:
+        return []
+    fold = _fold_case()
+    key = (lambda n: n.lower()) if fold else (lambda n: n)
+    by_key = {}
+    for n in sorted(names):
+        by_key.setdefault(key(n), []).append(n)
     seen, out = set(), []
-    for p in (wt_path, main_path, parent_path):
+    for p in (wt_path, main_path, parent_path, *extra_paths):
         if not p:
             continue
-        d = os.path.join(projects_dir, slugify(p))
-        if d not in seen and os.path.isdir(d):
-            seen.add(d)
-            out.append(d)
+        for n in by_key.get(key(slugify(p)), []):
+            d = os.path.join(projects_dir, n)
+            if d not in seen and os.path.isdir(d):
+                seen.add(d)
+                out.append(d)
     return out
 
 
@@ -535,7 +624,7 @@ def file_matches_identity(path: str, wt_path: str, wt_branch: str, seed_id: str 
             data = fh.read()
     except (OSError, IOError):
         return False
-    if wt_path and wt_path.encode("utf-8", "replace") in data:
+    if wt_path and any(v in data for v in path_byte_variants(wt_path)):
         return True
     # Only trust the branch when it is worktree-specific (not the default branch).
     if wt_branch and wt_branch not in ("main", "master", "trunk") \
@@ -555,7 +644,7 @@ def within_recency(path: str, cutoff_mtime: float) -> bool:
 
 
 def scan(wt_path, wt_branch, projects_dir, sessions_dir, main_path, parent_path,
-         recency_days, cap, now, env_session_id=None):
+         recency_days, cap, now, env_session_id=None, extra_paths=()):
     notes = []
     # Seed transcript by session id (CLAUDE_CODE_SESSION_ID), searched across every
     # project folder, BEFORE any cwd-based guessing. Fallback is the old behaviour.
@@ -570,8 +659,8 @@ def scan(wt_path, wt_branch, projects_dir, sessions_dir, main_path, parent_path,
             notes.append(f"session {env_session_id.strip()} has {len(env_files)} transcript "
                          f"files: {listing}")
     # Not in a git work tree (empty path): there is no path identity, so only the
-    # session-id transcript can be scanned (a wrap from a non-repo cwd
-    # would otherwise skip the scan although the session id finds the transcript).
+    # session-id transcript can be scanned (e.g. a wrap from a non-repo cwd
+    # skipped the scan although the session id would have found the transcript).
     if not wt_path:
         if not env_files:
             return _emit(notes + ["not in a git work tree; deep scan skipped"], [], False, [])
@@ -581,7 +670,7 @@ def scan(wt_path, wt_branch, projects_dir, sessions_dir, main_path, parent_path,
         notes.append("detached HEAD (empty branch): matching on path + session id only")
 
     # Session-id mode reads no folder: an empty path has no identity to match on.
-    dirs = candidate_dirs(projects_dir, wt_path, main_path, parent_path) if wt_path else []
+    dirs = candidate_dirs(projects_dir, wt_path, main_path, parent_path, extra_paths) if wt_path else []
     if not dirs and wt_path:
         notes.append("no candidate transcript dirs found")
 
@@ -667,7 +756,7 @@ def scan(wt_path, wt_branch, projects_dir, sessions_dir, main_path, parent_path,
                 seen_keys.setdefault(key, path)
             # The session-id transcript is this session end to end, whatever cwd a record
             # carries (it may have entered and left worktrees); other files stay cwd-filtered.
-            in_span = (active_cwd == wt_path) or (path in env_files)
+            in_span = path_within(active_cwd, wt_path) or (path in env_files)
             if not in_span:
                 continue
             # Compaction is a signal only when it belongs to THIS span. Record its
@@ -766,16 +855,16 @@ def _emit(notes, evidence, deep, inferred, spans=None, weak=None):
         if os.path.isfile(sp):      # never print a SPAN for a file that does not exist
             lines.append(f"SPAN {sp}")
     for (f, ln, role, quote) in evidence:
-        lines.append(f"EVIDENCE {f}:{ln} | {role} | directive | {quote}")
+        lines.append(f"EVIDENCE {f}:{ln} | {role} | directive | {mask_secrets(quote)}")
     for item in inferred:
         if isinstance(item, tuple):
             text, f, ln = item
             loc = f"{f}:{ln}" if f else "(no single location)"
-            lines.append(f"INFERRED {loc} | {text}")
+            lines.append(f"INFERRED {loc} | {mask_secrets(text)}")
         else:
-            lines.append(f"INFERRED {item}")
+            lines.append(f"INFERRED {mask_secrets(item)}")
     for (f, ln, quote) in (weak or []):
-        lines.append(f"WEAK {f}:{ln} | {quote}")
+        lines.append(f"WEAK {f}:{ln} | {mask_secrets(quote)}")
     lines.append(f"DEEP_CANDIDATES={1 if deep else 0}")
     lines.append(f"EVIDENCE_COUNT={len(evidence)}")
     return "\n".join(lines), deep
@@ -817,6 +906,7 @@ def self_test() -> int:
             failures.append(name)
 
     with tempfile.TemporaryDirectory() as tmp:
+        tmp = os.path.realpath(tmp)  # macOS: /var is a symlink, and the scan prints real paths
         wt = "/tmp/wsX/.claude/worktrees/deep-scan-fixture"
         other = "/tmp/wsX/.claude/worktrees/other-effort"
         br = "wt/deep-scan-fixture"
@@ -873,7 +963,7 @@ def self_test() -> int:
 
         # 1c) further skill-capture phrasings, and an unrelated "updates" line.
         for phrase in (
-            "And can you use better screenshots in the examples please? Make that part of "
+            "And can you use better pictures for the samples please? Make that part of "
             "the instructions in the future",
             "Could you do all of the updates from here to the skill please?",
             "go and you can put a pointer in the shared skill that there's a local skill",
@@ -882,7 +972,7 @@ def self_test() -> int:
         check("directive_updates_unrelated_not_flagged",
               DIRECTIVE_RE.search("the updates to the dashboard are live") is None)
 
-        # 1c2) scope-rejection pushback ("I didn't ask for that").
+        # 1c2) scope-rejection pushback case ("I didn't ask for that").
         clear()
         write("SEED.jsonl", [
             _u("user", "I don't know why you're doing a nightly sweep. I didn't ask for that", cwd=wt),
@@ -975,10 +1065,10 @@ def self_test() -> int:
         check("delivery_text_not_duplicated",
               sum(1 for o in recs for t in text_blocks(o) if t == "check the build") == 1)
 
-        # 1g) a correction typed while a turn was running must count as evidence.
-        # The record is a queued_command attachment; the harness wrapper ("The user sent a
-        # new message while you were working") sits in its `rendered` field and must never
-        # count as the user's words.
+        # 1g) a correction typed while a turn was running (ensure the scan never prints
+        # EVIDENCE_COUNT=0 on a long session that held one). The record is a queued_command
+        # attachment; the harness wrapper ("The user sent a new message while you were
+        # working") sits in its `rendered` field and must never count as the user's words.
         def _queued_wrapped(prompt, kind="human"):
             rec = _queued(prompt, kind=kind)
             # No injection tags around the sentinel: if `rendered` were ever read as user
@@ -987,15 +1077,15 @@ def self_test() -> int:
                                            "working:\n" + prompt + "\n\nThis is how the "
                                            "harness surfaces it. from now on always WRAPPERTEXT"}]
             return rec
-        midturn_fix = ("Why didn't you run the tests first? You're supposed to run them "
-                       "before committing.")
+        midturn_fix = ("Did you build the report by hand because you're supposed to attach the "
+                       "file? Can you tell me why you didn't do that?")
         clear()
         write("SEED.jsonl", [_u("assistant", "Working.", cwd=wt),
                              _queued_wrapped(midturn_fix),
                              _u("assistant", "Sorry.", cwd=wt)])
         out, deep = _run(wt, br, projects, sessions, now)
         check("midturn_correction_flagged", "| user | directive |" in out and deep
-              and "run the tests first" in out and "\nEVIDENCE_COUNT=1" in out
+              and "attach the file" in out and "\nEVIDENCE_COUNT=1" in out
               and not re.search(r"EVIDENCE_COUNT=1\d", out))
         check("midturn_correction_own_line", "SEED.jsonl:2 | user | directive |" in out)
         check("midturn_wrapper_text_not_user_text", "WRAPPERTEXT" not in out
@@ -1048,9 +1138,9 @@ def self_test() -> int:
 
         # 1b) named-skill directives, each alone.
         for i, phrase in enumerate([
-            "Yeah, put in the report skill that totals must not be rounded.",
-            "You should check your triage skill for handling urgent items and update as necessary",
-            "update it as needed when the queue changes",
+            "Yeah, put in the report skill that replies in a thread must not stop.",
+            "You should check your tracker skill for handling escalations and update as necessary",
+            "update it as needed when the board changes",
         ]):
             clear()
             write("SEED.jsonl", [_u("user", phrase, cwd=wt), _u("assistant", "OK.", cwd=wt)])
@@ -1209,7 +1299,7 @@ def self_test() -> int:
         # N) session id found under a DIFFERENT folder than the cwd slug (worktree enter/exit).
         launch_dir = os.path.join(projects, "-launch-folder-slug")
         os.makedirs(launch_dir, exist_ok=True)
-        clear()  # the worktree slug dir is now empty (a worktree enter/exit leaves it so)
+        clear()  # the worktree slug dir is now empty, when empty
         lp = os.path.join(launch_dir, "ENVSESS.jsonl")
         with open(lp, "w") as fh:
             fh.write(_mk([
@@ -1241,16 +1331,47 @@ def self_test() -> int:
         check("weak_lines_keep_counters_intact",
               "EVIDENCE_COUNT=0" in out and "DEEP_CANDIDATES=0" in out
               and "| directive |" not in out)
-        # Further phrasings that matched nothing, and two look-alikes that must not.
+        # A pasted one-time login code must never print. A turn that is only a
+        # code is skipped; a code inside a longer turn is masked; a path stays readable.
+        code = "Ab3dEf6hIj9kLm2nOp5qRs8tUv1wXy4zAb7cDe0fGh3i#Zy9xWv8uTs7rQp6oNm5lKj4iHg3fEd2cBa1zYx0"
+        os.remove(big)
+        big = os.path.join(launch_dir, "BIG.jsonl")
+        with open(big, "w") as fh:
+            fh.write(_mk([
+                _u("user", code, cwd=wt),
+                _u("user", "here is the code " + code + " for the second pane, please use it", cwd=wt),
+                _u("user", "please read /tmp/claude-1001/-home-x-projects-y/2d842bfe-9e0c-579b/plan.md "
+                           "and tell me what it says", cwd=wt),
+            ] + [_u("user", "ok " + "y" * 50, cwd=wt)] * 1000))
+        os.utime(big, (now, now))
+        out, _d = scan(wt, br, projects, sessions, "", "", 3650, 50, now, env_session_id="BIG")
+        check("token_never_printed", "Ab3dEf6h" not in out and "Zy9xWv8u" not in out)
+        check("token_only_turn_skipped", len(re.findall(r"^WEAK ", out, re.M)) == 2)
+        check("token_masked_in_longer_turn", "| here is the code [REDACTED]#[REDACTED] for" in out)
+        check("path_kept_readable", "/tmp/claude-1001/-home-x-projects-y/2d842bfe-9e0c-579b/plan.md" in out)
+        check("mask_short_is_kept", mask_secrets("abc123 deploy-safely") == "abc123 deploy-safely")
+        check("mask_word_run_is_kept", mask_secrets("-home-alex-projects-agent-alex-xyz") ==
+              "-home-alex-projects-agent-alex-xyz")
+        check("mask_base64_with_slash", mask_secrets("key aB3+dE6/hI9kLm2nOp5qRs8tUv1wXy4zAb== end")
+              == "key [REDACTED] end")
+        check("mask_in_short", "[REDACTED]" in short("error: token " + code[:44]))
+        check("mask_before_error_lowercase",
+              "[REDACTED]" in _norm_err("Bad key aB3+dE6/hI9kLm2nOp5qRs8tUv1wXy4zAb== given")
+              and "ab3+de6" not in _norm_err("Bad key aB3+dE6/hI9kLm2nOp5qRs8tUv1wXy4zAb== given"))
+        check("mask_token_segment_in_path",
+              mask_secrets("/tmp/x/Ab3dEf6hIj9kLm2nOp5qRs8tUv1wXy4zAb7c/f") == "/tmp/x/[REDACTED]/f")
+        # Directive phrasings and two look-alikes that must not match.
         for i, (txt, want) in enumerate((
-                ("Can you turn the release checklist into a skill please", True),
-                ("When I said they should do a release check, I meant not just to type it. "
-                 "I mean they should actually run the release skill in full mode.", True),
-                ("please raise the retry limit to 5", True),
-                ("I would prefer just to post a one-line status. Could you set that up?", True),
-                ("Let's focus on tidying about five files at a time", False),
+                ("Can you turn the Session Recovery methodology into a skill please", True),
+                ("When I said if there's nothing to do, they should do a Session Wrap done, I meant "
+                 "not just to type it. I mean they should actually run the Session Wrap skill in "
+                 "done mode.", True),
+                ("please raise the cap to 50 pins", True),
+                ("I would prefer just to literally post the word 'go'. Could you prepare each "
+                 "session for that?", True),
+                ("Let's focus on cleaning up about five at a time", False),
                 ("turn the heat into a skillet", False))):
-            check(f"directive_further_{i}", bool(DIRECTIVE_RE.search(txt)) == want)
+            check(f"directive_2026_10_30_{i}", bool(DIRECTIVE_RE.search(txt)) == want)
         os.remove(big)
         # T) one session id in TWO folders (resumed in another worktree): both files are
         # scanned, a record copied into both counts once, and uuid-less records merge on
@@ -1259,7 +1380,7 @@ def self_test() -> int:
         new_dir = os.path.join(projects, "-new-folder")
         os.makedirs(old_dir, exist_ok=True)
         os.makedirs(new_dir, exist_ok=True)
-        nots = {"type": "user", "cwd": wt, "timestamp": "2026-01-01T00:00:05Z",
+        nots = {"type": "user", "cwd": wt, "timestamp": "2026-10-01T00:00:05Z",
                 "message": {"role": "user", "content": "Next time, update the skill with NOUUID."}}
         old_recs = [_u("user", "From now on always run the smoke test.", cwd=wt, uuid="D1"), nots]
         new_recs = [_u("user", "From now on always run the smoke test.", cwd=wt, uuid="D1"), nots,
@@ -1281,7 +1402,7 @@ def self_test() -> int:
         os.remove(np_)
         # T2) item 1: repeats of one uuid-less record INSIDE a file keep counting when an
         # unrelated second file is added. Only a record seen in a DIFFERENT file is dropped.
-        rep_rec = {"type": "user", "cwd": wt, "timestamp": "2026-01-01T00:00:09Z",
+        rep_rec = {"type": "user", "cwd": wt, "timestamp": "2026-10-01T00:00:09Z",
                    "message": {"role": "user", "content": "Please check the deploy log again."}}
         fa, fb, fc = (os.path.join(old_dir, n) for n in ("RA.jsonl", "RB.jsonl", "RC.jsonl"))
         with open(fa, "w") as fh:
@@ -1345,8 +1466,8 @@ def self_test() -> int:
         check("emit_skips_missing_span",
               "SPAN " not in _emit([], [], False, [], [os.path.join(tmp, "missing.jsonl")])[0])
         # O) a main checkout (wt == main_path): with a session id, only that transcript is
-        # scanned; other sessions that ran in the same folder are not stitched in (a
-        # wrap from a main checkout would otherwise stitch dozens of sessions).
+        # scanned; other sessions that ran in the same folder are not stitched in (seen
+        # a wrap from a main checkout can otherwise stitch unrelated sessions).
         main_wt = "/tmp/wsX"
         main_dir = os.path.join(projects, slugify(main_wt))
         os.makedirs(main_dir, exist_ok=True)
@@ -1375,7 +1496,7 @@ def self_test() -> int:
         check("env_transcript_counts_records_in_any_cwd", "| directive |" in out and "HOP" in out)
 
         # Q) noise errors: worktree-guard refusals and MCP sign-in errors never count as a
-        # repeated tool error (in practice most INFERRED lines were these). A real
+        # repeated tool error (preventing false INFERRED lines). A real
         # repeated error in the same transcript still counts.
         clear()
         seed_on()
@@ -1476,6 +1597,8 @@ def main(argv=None):
     ap.add_argument("--wt-branch", default="")
     ap.add_argument("--main-path", default="")
     ap.add_argument("--parent-path", default="")
+    ap.add_argument("--extra-path", action="append", default=[],
+                    help="more paths whose project folder may hold transcripts (repeatable)")
     ap.add_argument("--projects-dir", default=os.path.expanduser("~/.claude/projects"))
     ap.add_argument("--sessions-dir", default=os.path.expanduser("~/.claude/sessions"))
     ap.add_argument("--recency-days", type=int, default=365)
@@ -1491,7 +1614,8 @@ def main(argv=None):
     now = args.now if args.now is not None else time.time()
     out, _ = scan(args.wt_path, args.wt_branch, args.projects_dir, args.sessions_dir,
                   args.main_path, args.parent_path, args.recency_days, args.cap, now,
-                  env_session_id=os.environ.get("CLAUDE_CODE_SESSION_ID"))
+                  env_session_id=os.environ.get("CLAUDE_CODE_SESSION_ID"),
+                  extra_paths=tuple(args.extra_path))
     print(out)
     return 0
 

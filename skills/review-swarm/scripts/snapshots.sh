@@ -51,11 +51,12 @@ name_ok() {
 }
 
 # Absolute git-common-dir of a checkout, so two worktrees of one repo compare equal.
+# Git for Windows prints an absolute one with a drive letter (C:/...), so that is absolute too.
 common_dir() {
   local d
   d=$(git -C "$1" rev-parse --git-common-dir)
   case "$d" in
-    /*) ;;
+    /* | [A-Za-z]:[/\\]*) ;;
     *) d="$1/$d" ;;
   esac
   (cd "$d" && pwd -P)

@@ -9,18 +9,21 @@
 # What it always does:
 #   - needs GEMINI_API_KEY in the environment (a free Google AI Studio key works). The key stays in
 #     this process; the wrapper never writes it to disk.
-#   - pins the model (the MODEL variable below: the ONE place model names live). If the DEFAULT pin
-#     is refused (not found, no permission, no quota - e.g. a free key), re-runs once on
-#     FALLBACK_MODEL, inside the same --timeout. An explicit --model is never swapped. Prints
-#     "::GEMINI-MODEL:: <id>" on stderr: the model that ran.
+#   - pins the model (the DEFAULT_MODEL / DEEP_MODEL / FALLBACK_MODEL variables below: the ONE place
+#     model names live). Runs the fast DEFAULT_MODEL unless --deep is passed. If the --deep pin is
+#     refused (not found, no permission, no quota - e.g. a free key), re-runs once on
+#     FALLBACK_MODEL, inside the same --timeout. An explicit --model wins over --deep and is never
+#     swapped. Prints "::GEMINI-MODEL:: <id>" on stderr: the model that ran.
 #   - --approval-mode default + the bundled read-only --policy (review-policy.toml next to this script)
 #   - -o text and --skip-trust (headless runs in an untrusted dir, e.g. a fresh worktree, misbehave)
 #   - stdin = --stdin-file (review input such as a diff) or /dev/null (never blocks on stdin)
+#   - puts a backslash before each @ in the prompt and on stdin: the CLI reads an unescaped @token as
+#     a file include, and one it cannot open stops the run. The caller's file is not changed.
 #   - runs with cwd = --dir, so Gemini's workspace is the repo under review
 #   - hard ceiling: --timeout secs (no first-output watchdog: -o text can emit only at completion)
 #
 # Usage:
-#   gemini-exec.sh [--dir DIR] [--model M] [--include-dir DIR]... [--stdin-file PATH] \
+#   gemini-exec.sh [--dir DIR] [--deep | --model M] [--include-dir DIR]... [--stdin-file PATH] \
 #                  [--timeout SECS] ( --prompt-file PATH | -- "PROMPT" )
 #   Prefer --prompt-file (and --stdin-file for a diff): the calling command then holds only literal
 #   paths, which restrictive agent harnesses allow.
@@ -34,9 +37,12 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 GEMINI_BIN="${GEMINI_BIN:-gemini}"
 POLICY="$SCRIPT_DIR/review-policy.toml"
 
-# The only place model names are set. SKILL.md says "the default model" and "the fallback model".
-MODEL="gemini-4-argon"
-MODEL_DEFAULT=1
+# The only place model names are set. SKILL.md says "the default model", "the deep model", and "the fallback model".
+DEFAULT_MODEL="gemini-3.8-flash"
+DEEP_MODEL="gemini-4-argon"
+MODEL=""
+DEEP=0
+MODEL_DEFAULT=0
 FALLBACK_MODEL="gemini-3.8-flash"
 DIR="."
 TIMEOUT=600
@@ -47,6 +53,7 @@ PROMPT_FILE_IN=""
 PID=""
 OUT=""
 ERR=""
+AT_IN=""
 INCLUDE_DIRS=()
 
 die() { echo "gemini-exec.sh: $*" >&2; exit 2; }
@@ -57,7 +64,8 @@ need() { [ "$1" -ge 2 ] || die "missing value for $2"; }
 while [ $# -gt 0 ]; do
   case "$1" in
     --dir)         need "$#" "$1"; DIR="$2"; shift 2 ;;
-    --model)       need "$#" "$1"; MODEL="$2"; MODEL_DEFAULT=0; shift 2 ;;
+    --model)       need "$#" "$1"; MODEL="$2"; shift 2 ;;
+    --deep)        DEEP=1; shift ;;
     --include-dir) need "$#" "$1"; INCLUDE_DIRS+=("$2"); shift 2 ;;
     --stdin-file)  need "$#" "$1"; STDIN_FILE="$2"; shift 2 ;;
     --timeout)     need "$#" "$1"; TIMEOUT="$2"; shift 2 ;;
@@ -69,12 +77,36 @@ while [ $# -gt 0 ]; do
   esac
 done
 
+# Model: an explicit --model wins and is never swapped; --deep pins the deep model with fallback.
+if [ -z "$MODEL" ]; then
+  if [ "$DEEP" = 1 ]; then MODEL="$DEEP_MODEL"; MODEL_DEFAULT=1; else MODEL="$DEFAULT_MODEL"; fi
+fi
+
 if [ -n "$PROMPT_FILE_IN" ]; then
   [ "$PROMPT_SET" = 0 ] || die "give the PROMPT once: --prompt-file or '-- PROMPT', not both"
   [ -f "$PROMPT_FILE_IN" ] || die "--prompt-file not found: $PROMPT_FILE_IN"
   PROMPT="$(cat "$PROMPT_FILE_IN")"; PROMPT_SET=1
 fi
 [ "$PROMPT_SET" = 1 ] && [ -n "$PROMPT" ] || die "no PROMPT given (pass it after '--' or via --prompt-file; an empty prompt file counts as none)"
+
+AT_NOTE=0
+case "$PROMPT" in
+  *@*) PROMPT="$(printf '%s' "$PROMPT" | LC_ALL=C sed 's/@/\\@/g')" || die "could not escape @ in the prompt"; AT_NOTE=1 ;;
+esac
+STDIN_HAS_AT=0
+if [ -n "$STDIN_FILE" ] && [ -f "$STDIN_FILE" ]; then
+  LC_ALL=C grep -q '@' "$STDIN_FILE"
+  case $? in
+    0) STDIN_HAS_AT=1; AT_NOTE=1 ;;
+    1) ;;
+    *) die "could not scan --stdin-file for @" ;;
+  esac
+fi
+if [ "$AT_NOTE" = 1 ]; then
+  PROMPT="$PROMPT
+
+Note: the wrapper put a backslash before each at sign in this input, so the CLI does not read it as a file include. Read it as a plain at sign, and do not report the backslash as a finding."
+fi
 # One argv string is capped at 131072 BYTES on Linux (MAX_ARG_STRLEN); fail clearly, not with E2BIG.
 PROMPT_BYTES="$(LC_ALL=C; printf '%s' "${#PROMPT}")"  # bytes, not characters
 [ "$PROMPT_BYTES" -le 131000 ] || die "PROMPT is $PROMPT_BYTES bytes; the limit for one argument is ~131000. Put large input (a diff) in --stdin-file instead."
@@ -92,13 +124,18 @@ is_pos_int "$TIMEOUT" || die "--timeout must be a positive integer (got: '$TIMEO
 export GEMINI_API_KEY
 
 kill_tree() { kill -9 "-$PID" 2>/dev/null || kill -9 "$PID" 2>/dev/null; }
-cleanup() { [ -n "${PID:-}" ] && kill_tree; rm -f "${OUT:-}" "${ERR:-}"; }
+cleanup() { [ -n "${PID:-}" ] && kill_tree; rm -f "${OUT:-}" "${ERR:-}" "${AT_IN:-}"; }
 trap cleanup EXIT
 trap 'cleanup; exit 130' INT TERM
 
 OUT="$(mktemp -t gemini-exec.XXXXXX)" || die "mktemp failed (no writable temp dir?)"
 ERR="$(mktemp -t gemini-exec-err.XXXXXX)" || die "mktemp failed (no writable temp dir?)"
 IN="${STDIN_FILE:-/dev/null}"
+if [ "$STDIN_HAS_AT" = 1 ]; then
+  AT_IN="$(mktemp -t gemini-exec-in.XXXXXX)" || die "mktemp failed (no writable temp dir?)"
+  LC_ALL=C sed 's/@/\\@/g' "$STDIN_FILE" > "$AT_IN" || die "could not escape @ in --stdin-file"
+  IN="$AT_IN"
+fi
 
 # run_model <model> <seconds>: one gemini run into $OUT/$ERR. Sets STATE (ok|timeout) and RC.
 run_model() {
@@ -116,8 +153,8 @@ run_model() {
   WAITED=0
   STATE="ok"
   while kill -0 "$PID" 2>/dev/null; do
-    sleep 3
-    WAITED=$((WAITED + 3))
+    sleep 1
+    WAITED=$((WAITED + 1))
     kill -0 "$PID" 2>/dev/null || break
     if [ "$WAITED" -ge "$2" ]; then
       kill_tree; wait "$PID" 2>/dev/null || true; PID=""; STATE="timeout"; RC=124; return
@@ -139,7 +176,7 @@ model_refused() {
 START=$SECONDS
 RAN="$MODEL"
 run_model "$MODEL" "$TIMEOUT"
-# Fall back once, only when the caller kept the default pin. An explicit --model is never swapped.
+# Fall back once, only for the --deep pin. An explicit --model is never swapped.
 if [ "$STATE" = "ok" ] && [ "$RC" -ne 0 ] && [ "$MODEL_DEFAULT" = 1 ] && model_refused; then
   REMAIN=$((TIMEOUT - (SECONDS - START)))
   if [ "$REMAIN" -ge 30 ]; then

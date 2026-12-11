@@ -1,161 +1,131 @@
 # Pick up: the Step 7 handoff rules and the Step 9 resume prompt
 
+## Contents
+
+- [Pick up at the START of a session means resume](#pick-up-at-the-start-of-a-session-means-resume)
+- [Step 7: if intent is pick up](#step-7-if-intent-is-pick-up)
+- [Step 9: the pick up resume prompt](#step-9-the-pick-up-resume-prompt)
+
+## Pick up at the START of a session means resume
+
+When a session's first message is "pick up" (or "pickup") followed by an instruction to re-read a thread or continue open items, the user is resuming earlier work: do the work, do not run this wrap. First check that no other session already took the brief. Run `git fetch origin --prune`, then list the branches a session makes for the prompt's worktree name `<name>`:
+`git branch -r --list 'origin/worktree-<name>' 'origin/worktree-<name>-[0-9]*' 'origin/wt/<name>' 'origin/wt/<name>-[0-9]*' 'origin/codex/<name>' 'origin/codex/<name>-[0-9]*'`.
+Count a `-N` name only when everything after the last hyphen is digits. Stop and report before anything else when:
+
+- the branch the prompt's `Worktree` line hands off has commits after the prompt's `Read first` commit (`git log --oneline <that sha>..origin/<branch>` prints lines);
+- that branch is gone from origin (`git rev-parse --verify -q origin/<branch>` fails): another session may have closed it out, or it was never pushed;
+- a counted branch other than it has a commit newer than the `Read first` commit.
+
+A `Worktree` line of `none yet` hands off no branch, so only the last test applies. If the fetch fails, the prompt names no worktree or `Read first` is `none`, say in your first report that the check did not run, then go on. With `Read first` and `Verify` lines, read the brief at that branch and commit, check each `Verify` value live and report drift before acting. Re-dispatch a handed-over subagent only for the part its output does not cover.
+
 ## Step 7: if intent is pick up
 
-Also non-destructive: leave the worktree and branch mounted exactly as they are. The only difference from pause is the handoff - because the window is closing (or about to be compacted), Step 9 emits a full, copyable resume prompt instead of a short recap. Do not clean up, merge, or delete the worktree or its branch here. Shipping approved recommendations (below) is separate from the worktree.
+Non-destructive: leave the worktree and branch mounted; do not clean up, merge or delete them. **The branch must be on origin before you hand off** (Step 6 pushed it; if its verify printed `BLOCKED`, fix that and re-verify `HEAD == origin/<branch>`).
 
-**Branch must be on origin before you hand off.** Step 6 already pushed it unconditionally. If Step 6's verify printed `BLOCKED`, fix that now - resolve the push and re-verify `HEAD == origin/<branch>`. Never emit a pick up handoff for a branch that is not on remote: the resume may run on a different machine, and an off-origin branch cannot be pulled there.
+**Portable by default.** The user resumes most pick ups on ANOTHER machine or login: write every prompt to run anywhere and do not ask where it will run. Pin a step to this machine or login only when it needs a local service, database, process or tunnel; a desktop-app tool, connector or device only this machine has; files that cannot go to git or private storage; sudo or files only this Linux user can read when the copy below fails; or something only one claude.ai or agent account can see (this pins the account, not a machine).
 
-If your team tracks work in a task tracker, post a wrap note there stating what is done, what is left, and the next step.
+NOT reasons to pin, because the wrap moves them first: the worktree and branch; absolute paths; uncommitted work (commit it; a file still uncommitted is `not carried (local only)` on `In flight`); private non-git state a portable step reads (copy it to the project's private storage after a secret scan, confirm the file count at the destination and name the location; a failed or partial copy pins the steps that read it with `copy failed: <why>`); timers bound to this session (see Timers); secrets (each login fetches them from the secret manager; never copy a secret file); this window's context (the brief carries it). If a small change makes a step portable, make it.
 
-**Recommendations ship first, the pickup prompt comes last.** The resume prompt must describe the state after this window stops working, so it is written after any approved recommendation lands.
+Write the prompt's `Where:` line in one of four forms: `Where: any machine or login (portable).` | `Where: step <n>[, <m>] needs <machine>[ as <linux-user>] (<why>); every other step runs anywhere.` | `Where: every step needs <machine>[ as <linux-user>] (<why>).` | `Where: step <n> needs the <account> account (<why>), on any machine; every other step runs anywhere.` (a session cannot test its account, so the last form has no stop line: the next session asks the user to confirm it). Put portable steps first. Leave out three accidental pins: this machine or Linux user in the first line or a header; a login or Remote Control tile you did not check live this session; local plugin-cache paths (name the skill on the `Skills to invoke` line instead).
 
-- **No recommendations** (Step 4 said "No skill/hook/plugin recommendations"): emit the Step 9 prompt in this message.
-- **Recommendations pending:** present the Recommendations block and end your turn. Do NOT emit the resume prompt in this message. Say that the prompt follows once every item is dispositioned. In pick up mode, "defer" means carry the item forward: it becomes a next step in the resume prompt.
-- **Context full** (the user said the window is filling up, Step 3): do not wait for a reply. The window can end before it comes, and then no prompt exists. Defer every recommendation (each becomes a next step), save and emit the Step 9 prompt in this message, and show the Recommendations block under it. If the user then approves an item, ship it as the next bullet says and emit the prompt again (see "After the handoff" below).
-- **On the reply:** ship each approved skill through your normal PR route for that skill, and state the next step for an approved hook or plugin rec, as in the done path. A rec that is a build (code that ships and needs review) is not built in this window: carry it forward. If a ship fails (red check, merge refused), report it and carry that item forward with its PR link. Then emit the Step 9 prompt, with the merged PR links and every carried-forward item in it.
+**Task tracker (optional).** If your team tracks work in a task tracker, post a wrap note there stating what is done, what is left, and the next step. Context-full: emit the resume prompt first. Never block closeout on a tracker error.
 
-**After the handoff, this window does not write to the handed-off worktree or branch.** The next session owns them. Work this window still does (a recommendation, a follow-up the user asks for) goes in a NEW worktree from `origin/<default>` in each repo it touches, or in a fresh clone. Never commit it on the handed-off branch. If that work changes what the resume prompt says (it merges an item the prompt lists as open, or adds a step), emit the full prompt again at the end and say it replaces the earlier one. Otherwise both sessions end up writing to one worktree.
+**Recommendations ship first, the prompt last** (it describes the state after this window stops). Ship-without-asking items ship this turn, then emit the prompt; a build is carried forward as a next step. Held recommendations pending: present the block, end your turn and say the prompt follows once every item is dispositioned ("defer" carries the item forward as a next step). Context full: do not wait; defer every recommendation, emit the prompt now with the block under it, and if the user approves an item later, ship it and emit the prompt again.
 
-**Session-bound timers and machine-only state.** A timer or scheduled message this session set fires into THIS window, not the next session. List every one in the resume prompt's `In flight` line with its id, fire time, what its message tells the session to do, and which window owns that job. A timer whose job moves to the next session should be deleted before the handoff, but the call may be refused (an unattended session often cannot delete scheduled tasks). Do not retry or work around a refusal: keep that job with this window, or name the id for the user to turn off, and say which in the prompt. When the work continues on another machine or user account, also copy any private, non-git state the next session needs (data files, run scripts, audit logs) to storage both can reach, after a secret scan and a file-count check, and name that location in the prompt instead of a home-folder path the other machine cannot read.
+**After the handoff this window does not write to the handed-off worktree or branch** (the next session owns them). Further work goes in a NEW worktree from `origin/<default>`; if it changes what the prompt says, emit the full prompt again and say it replaces the earlier one.
 
-**Stop background tasks tied to the handed-off branch or PR before the handoff, and never start a new one on it.** A merge loop, a CI watcher or a deploy watcher acts on the work the next session now owns. Stop each one (`TaskStop`) before you emit the Step 9 prompt, say in the prompt that it is stopped, and make restarting it the next session's job. If the next session has already started one, leave it alone. Two sessions running merge loops on one PR is a failure mode.
+**Timers.** A timer bound to THIS window dies when the session is archived. List every one in `In flight` (id, fire time, what its message does, which window owns the job). Move a job that goes to the next session to a fresh-session scheduled alarm first, and turn the old timer off only once the alarm is confirmed. No alarm possible: print `NO TIMER: <why>`. If the user asks for an alarm to pick this up later, set a durable scheduled check after Step 9 with the final prompt as the resume text.
 
-**Hand-over while the old window is still working.** Sometimes the user opens the new session while this window still runs live work (a production run, builders, a merge loop), or the window keeps working after the pick-up prompt. Then exactly one session must own the work at any moment:
+**Stop background tasks tied to the handed-off branch or PR before the handoff** (a merge loop such as `gate-merge.sh`, a CI or deploy watcher) with `TaskStop`, say in the prompt that it is stopped, and make restarting it the next session's job. Never start a new one on it.
 
-1. **The new session asks first.** Before it acts, it messages the old session once, naming the user's hand-over words and time, and asks the old window to: stop everything that can act or write (sub-agents, merge loops, watchers, background shells; read-only jobs whose output it needs may keep running, named); not flip, deploy, merge, commit, push or write to any live system again; and reply with (a) `STOPPED`, (b) everything it did after a named time, (c) unfinished work with its branch, worktree and state, (d) the exact command lines it planned and any file paths and counts the handoff file does not hold, and (e) whether the shared worktree has uncommitted changes.
-2. **The old window complies, then goes idle.** Stopping is the safe direction, so it does not wait for the user to confirm the hand-over. It stops each task, checks the worktree and its own processes, replies with (a)-(e) in one message, and ends its turn. It does nothing more unless the new session or the user messages it.
-3. **The new session acts only after `STOPPED`.** No reply means the old window may still be acting: ask the user, do not proceed.
+**An orchestrator whose peer sessions will not move:** `SendMessage` each peer (names from `ListAgents`) one request with a ~20-minute limit: push every branch (WIP and draft PRs are fine; no money writes, flips or code merges); stop or note every background agent or loop with how to restart it; reply with ONE compact PII-free hand-off per in-flight item (what, branch or PR or sha, state, next step, deadline, open decisions, any machine-only file). Merge the replies into one hand-off doc in the shared repo and point the prompt at it.
 
-The old window may still do work the user asks for in it, outside the handed-off scope (for example a done wrap's doc and skill updates), in a NEW worktree from `origin/<default>`, never on the handed-off branch.
+**Hand-over while the old window still works.** Exactly one session owns the work at any moment. The new session first sends the old window one `SendMessage` naming the user's hand-over words and time, asking it to stop everything that can act or write (sub-agents, merge loops, watchers, background shells), flip, deploy, merge, commit, push or write to nothing live again, and reply with (a) `STOPPED`, (b) what it did after a named time, (c) unfinished work with branch, worktree and state, (d) planned command lines and counts the handoff file lacks, (e) whether the shared worktree has uncommitted changes. The old window complies at once and goes idle; the new session acts only after `STOPPED` (no reply: ask the user). Later work in the old window goes in a new worktree, and a merge that triggers a deploy is timed so it does not block the new owner.
 
 ## Step 9: the pick up resume prompt
 
-**Precondition:** the branch is on origin, including the brief commit when one was made ("Save the brief" below): it is pushed and `HEAD == origin/<branch>` passed again after that commit. Do not emit the block before then; the resume may run on another machine that can only pull what is on remote. A save that was skipped or refused does not block the block (see "Save the brief"). Also, every recommendation is dispositioned and the approved ones are shipped (Step 7 "If Intent Is Pick Up"; a context-full pick up defers them all).
+**Precondition:** the branch (and the brief commit, if one was made) is on origin with `HEAD == origin/<branch>`, and every recommendation is dispositioned (a context-full pick up defers them all). Put one line in the prose above the block: start the new session only after this window stops working. The prose also carries the Step 4 status line and a one-line next-session model suggestion (tier and effort, graded against the remaining work). Keep the model line out of the block: the block is fed verbatim to the next session. On request, pass the filled prompt to a new background session as this window's last action.
 
-Put one line in the prose above the block: start the new session only after this window stops working, and treat this window as closed from then on. The prose above the block also carries the `Deep pass: ...` and `Sub-session sweep: ...` lines from Step 4.
+**Fill the template, never compose from memory.** Read this section in the same turn, then fill it line by line. Print it as ONE fenced block, never a Markdown quote (a quote carries its markers and loses lines).
 
-Emit ONE copyable, self-sufficient resume prompt as a single fenced block. It must let a fresh (or freshly-compacted) session continue without the prior context, so include: project, worktree path + branch, deployed/branch state, known blockers (who owes what, since when), the exact next steps, and any reference doc. Even when you expect to resume right after compacting, write it so it stands alone if the window is gone.
+**Worktree line: repo and branch first; the rebuild is the main path.** The next session usually runs on another machine, where this machine's paths do not exist, so the template's `Worktree` line names `<owner/repo>` and the branch and carries the rebuild and its two prior cases (a worktree on the branch already exists in this login's checkout: enter it, never another Linux user's; a local branch exists with no worktree). Name an absolute path only for a worktree the prompt asks this machine's user to close. **The first line must not build the worktree from `main`:** build it from `origin/<branch>` as the Worktree line says, never from the default branch.
 
-Give every worktree the prompt names (to resume OR to close) as an absolute path: on a machine with several users, each has its own checkout and cannot read the others, so a relative `.claude/worktrees/<name>` can point the next session at the wrong checkout. The absolute path can still be missing where the session resumes (a pickup written on one machine and resumed on another names a path that does not exist there). So add one fallback line to the worktree-mode prompt: if that path is missing on this machine, run `git fetch origin <branch>`, then `git worktree add -b <branch> <repo>/.claude/worktrees/<name> origin/<branch>` from the repo's main checkout (if a local `<branch>` already exists, check it is level with `origin/<branch>` and add it without `-b`), then `EnterWorktree(path: ...)`. The branch is on origin (Step 6), so the worktree can always be rebuilt from it.
+**Pinned steps name the machine.** On a step "Portable by default" pins, name the machine and add `If this is not <machine>, run session-wrap in pick up mode for the steps left, then stop before this step.` For a Linux user: `If this session does not run as <linux-user> (check with id -un), run session-wrap in pick up mode for the steps left, then stop before this step.` When every step is pinned, put the stop line under `Where:`, worded `before any step`. Never add a stop line for a step the wrap could make portable.
 
-**Machine-bound next steps name the machine.** The fallback above rebuilds a branch on any machine, but it cannot move data that lives on one machine only. When a next step needs one machine (its local files, a desktop-app tool, or config only that machine holds), name the machine in the prompt's first line. Directly under that line, add `If this is not <machine>, stop and tell the user before any step.`, with the machine's name in place of `<machine>`.
+**What the handover must carry** (write "none" rather than dropping a line; all of it goes in the saved brief):
 
-**What the handover must also carry.** The next session gets only this block and the docs. Anything that lives only in this window is lost, so fill each of these lines, in the template's order (write "none" rather than dropping a line). They all go in the saved brief; the printed block can be the short block (see "Print the SHORT block" below):
+- **Read first:** the brief's path, branch and the commit that holds it, or `none` and why.
+- **Not live yet:** work fixed in source but not live, per layer (branch vs deployed service, JSON vs live form). "Fixed" is false if only the source changed.
+- **Blocked on:** only what truly needs the person: a fact, access or decision only they have, or an authz, data, secret or external-comms write their go did not cover. Who owes what, since when.
+- **Will do:** a routine call where this session has a recommendation (accept or merge a teammate's PR, leave an opt-in hook off): `Will do: <action> (<why>)`. The next session acts through its usual skill and gates and reports once; it does not re-ask. Never a money, authz, data, secret, migration, delete or external-comms write, or a merge that deploys: those stay `Blocked on`, or go in a GO block.
+- **Do NOT:** decisions the next session must not undo, each ending `(person's ruling, <date>)` or `(agent limit, <date>)`. A request the person made that the agent declined is an OPEN decision: list it under `Blocked on`.
+- **Corrected:** beliefs this session held that proved wrong, and the truth.
+- **In flight:** every subagent (what it owned, finished or failed, where its findings are saved), background job (check its output; say if a rerun is safe), timer, and outward item left mid-flight (unsent draft, unanswered mention, pending approval) with its ID; in the native app, each unswept sub-session (id and title).
+- **Subagent assignments:** for each unfinished subagent, the goal, scope, files or items it owns, model and what it finished. Long ones go in the saved brief.
+- **Verify:** the live values the next session checks before acting (PR head SHA and state, task status, deploy revision, last reply in a thread you wait on), and that it reports drift first. When a next step merges a PR, add the brief's UTC time and the commands `git fetch origin`, then `git log origin/main --since=<brief UTC time> -- <the PR's paths>` and `gh pr list --state merged --search <task gid>`, to check for overlapping merges right before it.
+- **Parallel work:** what this session saw or `none seen from this login`, plus the check the next session runs before its first write (the template line holds it).
 
-- **Read first:** the saved brief's path, the branch it is on, and the commit that holds it (see "Save the brief" below), or `none` and why, when no brief was saved.
-- **Not live yet:** work fixed in source but not yet live, per layer. Examples: code on a branch vs the deployed service, a config file vs the live system, a script vs the rendered output. "Fixed" is false if only the source changed.
-- **Blocked on:** who owes what, and since when, so the next session does not chase it again.
-- **Do NOT:** decisions the next session must not helpfully undo. End every Do NOT line with whose decision it is and the date: `(user's ruling, <date>)` or `(agent limit, <date>)`. A request the user made that the agent declined is an OPEN decision, never the user's refusal: write it under `Blocked on` or in the next steps as open, and ask the user.
-- **Corrected:** anything this session believed that turned out wrong, and the truth. Wrong beliefs are the most expensive thing to hand off, because they get acted on.
-- **In flight:** every subagent (what it owned, finished or failed, where its findings are saved), every background job (tell the next session to check for its output, not the job, and say if a rerun is safe), every timer this session set (see "Session-bound timers"), and every outward-facing item left mid-flight (unsent draft, unanswered mention, pending approval) with its ID. In the native Claude app, also every sub-session this session opened and has not swept (id and title; see "Sub-session sweep").
-- **Subagent assignments:** a subagent that is still running or unfinished does not carry over to the next session. For each one, write its assignment so the next session can dispatch it again: the goal, the scope, the files or items it owns, the model, and what it already finished. The next session checks for its output first and re-dispatches only what is missing. Keep long assignments in the saved brief and point to them.
-- **Verify:** the live values the next session checks before it acts: PR head SHA and state, task status, deploy revision, the last reply in a thread you wait on. The line itself tells the next session to report any drift before acting, because that session may not have this skill loaded.
+Bank subagent reports early: a read-only subagent cannot write files, so save each report when it arrives in a folder beside the saved brief (same name without `.md`). Never commit customer data, personal data or a secret: keep such a report outside the repo and say in `In flight` that it was not carried.
 
-Cheap handovers are banked earlier. A read-only subagent cannot write files, and the harness can refuse a subagent's report file. So the main session saves each report when it arrives, in a folder beside the saved brief, named after it without `.md` (for `docs/handoffs/2026-10-20-x.md`, the folder `docs/handoffs/2026-10-20-x/`). Then the roster is one line pointing at that folder, and the findings survive if the window ends mid-wrap. Never commit customer data, personal data or a secret: keep such a report outside the repo (for example the session scratchpad), and say in `In flight` that it was not carried.
+**Every work step after step 1 says who asked:** `(person's ask, <date>)`, `(proposed by a session, <date>; go <date>)`, or `(proposed by a session, <date>)`. Keep the tag a prior brief gave: never turn a proposal into an ask.
 
-**Read-back test before saving.** Re-read the block as a stranger: could you act on it without asking one question it could have answered? Rewrite any line that assumes something only this window knows. Then name, outside the block, anything that was NOT captured, so "safe to close" is true when you say it.
+**Step 1 is always the same: bring the branch up to date with main.** On a shared or pushed branch (or where force-push is not allowed) it is `git fetch origin`, then `git merge origin/main`; on conflict `git merge --abort` and flag it. Use `git rebase origin/main` (abort on conflict, never force) only for a private, unshared branch. Never rebase a branch a deploy clone tracks by fast-forward: merge `origin/main` instead, or skip when 0 behind. When the branch's work is already squash-merged to main, restart it: confirm the old tip's content is on main, `git checkout -B <branch> origin/main`, then before the first push `git merge -s ours origin/<branch> -m "merge: record old tip (already on main)"`, which makes the push a fast-forward.
 
-**Save the brief, then print it.** A prompt that exists only in chat is lost if the user closes the window before copying it. After the read-back test, write the full brief (the block plus any long subagent assignments) to the first of these that exists: a hand-off doc already built for this work; the handoff doc the repo's start-up instructions name; this work's runbook or plan; or a new `docs/handoffs/YYYY-MM-DD-<branch-slug>.md`. Do not pick a shared file the repo does not name: two branches that both change it conflict when they merge. Commit it in one commit with any reports saved during the wrap, run the Step 6 secret scan again (briefs and saved reports are where pasted tokens tend to land; a hit means remove the value and amend that commit before any push, never add a new commit on top), push, and re-run the Step 6 verify (`HEAD == origin/<branch>`). The saved copy names its branch only, since a file cannot hold the SHA of its own commit. The printed block's `Read first` line names the branch AND that commit's short SHA, not only the path: the saved brief can sit on a branch that is not merged yet, and a resume that reads the default branch then starts from an older entry.
+**Read-back test, then save the brief.** Re-read the block as a stranger: could you act without asking a question it could have answered? Name, outside the block, anything NOT captured. Then write the full brief to the first of these that exists: the orchestrator's one hand-off doc; the doc the repo's start-up instructions name; this work's runbook or plan; else `docs/handoffs/YYYY-MM-DD-<branch-slug>.md` (never a shared file the repo does not name). Commit it with any saved reports, run the Step 6 secret scan again (exit 2: amend that commit, never add one on top), push and re-verify `HEAD == origin/<branch>`. The printed `Read first` names the branch AND the commit's short SHA: a resume that reads the default branch would find an older entry. Never commit the brief on the default branch: in single mode there, skip the save and print `Read first: none (on the default branch, nothing saved)`. If the push is refused, print `Read first: none (save refused: <the error>)`, say the brief exists only in this message, and write long assignments in full in the block. A failed save never withholds the prompt.
 
-Never commit the brief on the default branch. In single mode on the default branch, skip the save, and print the block with `Read first: none (on the default branch, nothing saved)`. If the push of the brief commit is refused (a protected branch, a rule), print the block anyway with `Read first: none (save refused: <the error>)`, and say above the block that the brief exists only in this message. With no saved brief, the block must hold what the brief would have held: write long subagent assignments in full, mark each report path `not carried (local only)`, and run the read-back test again. A failed save never withholds the prompt.
-
-Give a one-line **next-session model suggestion** in the wrap PROSE (above the fenced block), graded against the *remaining* work (the forward-looking companion to the Step 2 model-fit check): name the tier and reasoning effort you would start on and why. **Do NOT put it inside the copyable resume prompt** - the block is fed verbatim to the next session, and a model line there would instruct that agent, whereas the model choice is the user's to make.
-
-**Step 1 of "Next steps" is always the same: bring the branch up to date with main.** Between this handoff and the resume, `main` may have moved. So the resume session's first step updates the worktree branch from the latest `origin/main` before it touches the work - this keeps the branch current and the eventual merge clean. Keep this as the fixed step 1 in every block below, ahead of the work-specific steps. (With a GO block it is step 2: see the GO rule below.)
-
-When the branch is on origin and shared (another session or an open PR reads it) or force-push is not allowed, step 1 is a merge: `git fetch origin`, then `git merge origin/main`. On a conflict, run `git merge --abort` and flag it. A merge needs no force-push. The blocks below use this wording.
-
-Keep the rebase wording only for a private, unshared branch. Then write step 1 as: `git fetch origin`, then `git rebase origin/main`. "If possible" means a clean rebase ONLY: on conflict the step runs `git rebase --abort`, surfaces the conflict, and does NOT force. The next wrap's Step 6 push uses `--force-with-lease`, so the rewritten history pushes without clobbering anyone.
-
-**Exception: never rebase a branch that a deploy clone tracks.** When a server or VM checkout deploys this branch by fast-forward (for example `git fetch` then `git merge --ff-only`), a rebase rewrites history the clone cannot fast-forward to, and the next deploy fails. For such a branch, step 1 instead merges `origin/main` into the branch (no rebase, no force) when main has moved, and is skipped when the branch is 0 behind. Write that version of step 1 in the block, and say why in the handoff prose.
-
-**Already-merged branch: restart it without a force-push.** When the branch's work is already squash-merged to main, step 1 restarts the branch from main instead of rebasing (`git checkout -B <branch> origin/main`). The old tip is still on `origin/<branch>`, so a plain push of the restarted branch is refused as non-fast-forward. Write step 1 to handle it: first confirm the old tip's content is on main (`git diff HEAD origin/<branch>` shows only lines that main changed later), then, before the first push, run `git merge -s ours origin/<branch> -m "merge: record old tip (already on main)"`. The `ours` merge keeps the tree exactly as main and makes the push a fast-forward, with no force. The PR diff still shows only the new work.
-
-**A go from the user for work in the next session: add a GO block.** If the user gave a go for work in the next session, add a GO block to the resume prompt, after the State lines and before "Next steps". The block does six things:
-
-- Quotes the user's exact words and the UTC time.
-- States what the go covers.
-- States what it does NOT cover (other writes, charges, merges, deletions, customer messages).
-- Makes the user's condition (for example "after a recheck of everything") the first numbered step. The fixed branch update then becomes step 2, because it changes the branch and the user's condition comes first.
-- Tells the resume session to confirm, before it acts, that nothing said since that time has withdrawn, paused or narrowed the go. If anything has, the resume session asks the user in its own chat. It also asks again if the recheck changes the scope.
-- For a high-risk go (money, authorization changes, data, a migration, external communications), states when it lapses. A sensible default is 60 minutes after the go; use the lapse the user or your team set. A resume session that starts later asks for a fresh go in its own chat before the first such write.
+**A go for work in the next session: add a GO block** after the State lines and before "Next steps". It quotes the user's exact words and the UTC time; says what the go covers and does NOT cover (other writes, charges, merges, deletions, customer messages); makes the user's condition the first numbered step (the branch update then becomes step 2); tells the next session to check for a pause set after that time; and for money, authz, data, a migration or external comms, says it lapses 60 minutes after the go, after which a fresh go is asked in that chat.
 
 ```text
 GO: "<the user's exact words>" (<UTC date and time>).
 Covers: <the work the go covers>.
 Does NOT cover: <other writes, charges, merges, deletions, customer messages>.
 Condition: <the user's condition> is the first numbered step below.
-Before you act: confirm nothing said since that time has withdrawn, paused or narrowed this go. If it has, ask the user in this chat.
-Ask again if the recheck changes the scope.
-Expires: <UTC time> for money, authorization, data, migration or external communications; after that, ask for a fresh go in this chat before the first such write.
+Before you act: check for a pause set after that time. If one holds, ask the user in this chat.
+Expires: <UTC time 60 minutes after the go> for money, authz, data, migration or external comms; after that, ask for a fresh go in this chat before the first such write.
 ```
 
-**Print the SHORT block when the brief is saved.** The saved brief already holds every line of the full block. So when `Read first` names a saved brief, print the short block below instead of the full one, and keep it to about 15 lines: it points at the brief and keeps only what must be in front of the next session before it reads anything. A GO block, when there is one, still goes in it, before `Next steps`. Print the full block (worktree or single mode, below) only when `Read first` is `none`: then the block is the only copy. A long paste block is harder to paste and to check. Step 1 of the short block takes the rebase, deploy-clone or already-merged wording above when that case applies.
+**The last line is the safe-to-close verdict.** After the prompt block, end with `Safe to close this window.` or `Not safe to close yet: <what still runs, in a few words>. I will say when it is safe.`, as `references/closing-lines.md` ("Pick up") sets out, then send `Safe to close this window now.` once a `Not safe` case clears.
 
-Short block (brief saved):
+**Which block.** When the brief is saved, print the SHORT block (about 15 lines; the brief holds the rest). When `Read first` is `none`, print the full block: worktree mode keeps the `Worktree` and `State` lines, single mode (no worktree) drops the `Worktree` line and writes `State: <what is deployed, what branch>.`; in single mode on the default branch step 1 adds "skip if already on main". A GO block goes before `Next steps`.
+
+SHORT block (brief saved):
 
 ```text
-Resume <project>[ in worktree <wt-name>]. Pick up from <date> session.
-Read first: <handoff doc path> on origin/<branch> @ <short sha>. Read it in full before you act: it holds State, Not live yet, Blocked on, Corrected, In flight and Subagent assignments.
-Worktree: <absolute path> on <branch>; if missing here: git fetch origin <branch>, then from the repo's main checkout git worktree add -b <branch> <repo>/.claude/worktrees/<name> origin/<branch> (if a local <branch> already exists, check it is level with origin/<branch> and add it without -b), then EnterWorktree(path: ...). Or none.
-Do NOT: <decisions not to undo, each ending (user's ruling, date) or (agent limit, date), or none>.
+Pick up from <date> session in <project>[ using worktree <wt-name>, built from origin/<branch> as the Worktree line says (not from the default branch; push no new branch)].
+Where: <one of the four forms>.
+<only when every step needs one machine: If this is not <machine>[, or this session does not run as <linux-user> (check with id -un)], stop and tell the user before any step.>
+Read first: <handoff doc path> on origin/<branch> @ <short sha>. Read it in full before you act: it holds State, Not live yet, Blocked on, Will do, Corrected, In flight and Subagent assignments.
+Worktree: <owner/repo> branch <branch>. Rebuild it here: git fetch origin <branch>, then from this machine's main checkout of <owner/repo> (clone it if there is none) git worktree add -b <branch> .claude/worktrees/<wt-name> origin/<branch> (without -b if a local <branch> exists), then EnterWorktree(path: <the new absolute path>). If git worktree list there already shows a worktree on <branch>, enter it instead (report drift from origin/<branch> before step 1). If a local <branch> exists and git merge-base --is-ancestor <branch> origin/<branch> succeeds, git branch -f <branch> origin/<branch> first; otherwise report its extra commits and change nothing. Or none.
+Decisions: <IDs written this session, or none>.
+Do NOT: <decisions not to undo, each ending (person's ruling, date) or (agent limit, date), or none>.
 Verify: <PR head + state, task status, deploy revision; or none>. Check each live and report any drift before acting on this brief; re-dispatch a subagent only for what its output lacks.
+Parallel work: <what this session saw, or none seen from this login>. Before the first write, check open PRs and PRs merged since this brief on the same paths, open tracker issues or tasks on the same subject, ListAgents and running deploys; name any check you cannot run. If anyone is on the same work: SendMessage a session on this login, otherwise tell the user what overlaps (comment on their task or PR only on the user's go); agree who runs which step.
 Next steps:
 1. Bring the branch up to date with main: git fetch origin && git merge origin/main. On conflict, git merge --abort and flag it - do not force.
-2. <highest priority>
+2. <highest priority> (<who asked: person's ask, date | proposed by a session, date>)
 3. <second priority>
-Skills to invoke by name (repo-local or plugin): <each skill and whether it is repo-local or from a plugin; or none>.
+Skills to invoke by name (repo-local or plugin): <each skill the next session must load with the Skill tool, and whether it is repo-local or from a plugin; or none>.
 Standing rules: <rules the user set that still apply, each with its date; or none>.
 ```
 
-Worktree mode (full block, when nothing was saved):
+FULL block (nothing saved): the SHORT block with `Read first: none (<why>).` in place of the pointer text, these lines after its `Worktree` line (single mode has no `Worktree` line), and the two lines under it after the numbered `Next steps` list (there the `Decisions` line of the SHORT block is dropped):
 
 ```text
-Resume <project> in worktree <wt-name> (branch <branch>). Pick up from the <date> session.
-Read first: <handoff doc path> on origin/<branch> @ <short sha>, or none (<why>).
-State: worktree at <path> on branch <branch> - <commits ahead>, <clean/dirty>.
+State: <owner/repo> branch <branch> on origin - <commits ahead>, <clean/dirty>.
 Deployed: <what is live, if any>.
 Not live yet: <fixed in source but not yet deployed / synced / re-rendered, or none>.
-Blocked on: <who owes what, since when, or none>.
-Do NOT: <decisions not to undo, each ending (user's ruling, date) or (agent limit, date), or none>.
+Blocked on: <only what needs the person: who owes what, since when, or none>.
+Will do: <routine call with a recommendation, as `<action> (<why>)`, or none>. Act on each through its usual skill and report once; do not re-ask. If one turns out to be a money, authz, data, secret, delete or external-comms write, or a merge that deploys, stop and ask instead.
 Corrected: <beliefs proved wrong this session and the truth, or none>.
 In flight: <subagents + report paths, background jobs (check the output), timers, outward items with IDs, or none>.
 Subagent assignments: <per unfinished subagent: goal, scope, files it owns, model, what it finished; or none>.
-Verify: <PR head + state, task status, deploy revision; or none>. Check each live and report any drift before acting on this brief; re-dispatch a subagent only for what its output lacks.
-Next steps:
-1. Bring the branch up to date with main: git fetch origin && git merge origin/main. On conflict, git merge --abort and flag it - do not force.
-2. <highest priority>
-3. <second priority>
-Reference: <plan or doc, if any>
-Decisions: <where this session's decisions are written, or none>
-Skills to invoke by name (repo-local or plugin): <each skill the next session must load with the Skill tool, and whether it is repo-local or from a plugin; or none>.
-Standing rules: <rules the user set that still apply, each with its date; or none>.
 ```
-
-Single mode (no worktree; full block, when nothing was saved):
 
 ```text
-Resume <project>. Pick up from the <date> session.
-Read first: <handoff doc path> on origin/<branch> @ <short sha>, or none (<why>).
-State: <what is deployed, what branch>.
-Not live yet: <fixed in source but not yet deployed / synced / re-rendered, or none>.
-Blocked on: <who owes what, since when, or none>.
-Do NOT: <decisions not to undo, each ending (user's ruling, date) or (agent limit, date), or none>.
-Corrected: <beliefs proved wrong this session and the truth, or none>.
-In flight: <subagents + report paths, background jobs (check the output), timers, outward items with IDs, or none>.
-Subagent assignments: <per unfinished subagent: goal, scope, files it owns, model, what it finished; or none>.
-Verify: <PR head + state, task status, deploy revision; or none>. Check each live and report any drift before acting on this brief; re-dispatch a subagent only for what its output lacks.
-Next steps:
-1. Bring the branch up to date with main, skip if already on main: git fetch origin && git merge origin/main. On conflict, git merge --abort and flag it.
-2. <highest priority>
-3. <second priority>
 Reference: <plan or doc, if any>
-Decisions: <where this session's decisions are written, or none>
-Skills to invoke by name (repo-local or plugin): <each skill the next session must load with the Skill tool, and whether it is repo-local or from a plugin; or none>.
-Standing rules: <rules the user set that still apply, each with its date; or none>.
+Decisions: <IDs written this session, or none>
 ```
 
-**The last two lines of each block carry what a new session cannot guess.** `Skills to invoke by name` lists every skill the next session must load with the Skill tool, each with its exact name and whether it is repo-local or from a plugin. A prompt that only says "see the doc" leads a fresh session to read SKILL.md as a file, and it then skips the skill's steps. `Standing rules` lists the user's rules that outlive this window (policy, limits, no-go areas), each with its date. A new session does not know a rule that was said only in chat. Write "none" rather than dropping a line.
+`Skills to invoke by name` lists each skill the next session must load with the Skill tool, by exact name: a prompt that only says "see the doc" leads a fresh session to read SKILL.md as a file and skip its steps. `Standing rules` lists the user's rules that outlive this window, each dated: a rule said only in chat is unknown to a new session.
 
-Keep every handoff short enough that another engineer, or your next session, can resume without reading the whole conversation. For pick up, the copyable prompt must be one unbroken block, not split across prose.
+Keep every handoff short enough that another engineer, or your next session, can resume without reading the whole conversation. The copyable prompt is one unbroken block, not split across prose.

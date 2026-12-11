@@ -28,7 +28,7 @@ Use this for a claim letter with exhibits, a dispute pack, an auditor's evidence
 - Then gate each merged exhibit with `--allow-mixed-sizes`, because original pages keep their own size (a US Letter receipt, a phone scan). Set `--expect` to the reference numbers that exhibit must show (booking reference, invoice number, amount).
 - Run `pdfinfo` on each exhibit to get the page counts. List those counts in the exhibit index.
 - Look at every page of every exhibit (render with the gate's `--png-dir`).
-- New revision, new folder (`final-v2/`). Never mix versions in one folder.
+- New revision, new local build folder (`final-v2/`). Never mix versions in one folder. In a shared folder, follow SKILL.md Step 7.
 
 ## Auditor or regulator sets
 

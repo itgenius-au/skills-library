@@ -169,7 +169,7 @@ def read_body(args) -> str:
     if not args.body_file:
         return ""
     try:
-        body = unwrap_body(Path(args.body_file).expanduser().read_text())
+        body = unwrap_body(Path(args.body_file).expanduser().read_text(encoding="utf-8-sig"))
     except (OSError, UnicodeDecodeError) as e:
         raise Stop(4, f"Cannot read --body-file {args.body_file}: {e}")
     bad = unsupported_tags(body)
@@ -517,6 +517,7 @@ def run(args) -> int:
         print("DRY RUN: nothing sent. Show this to the person; run without --dry-run on their go.")
         return 0
 
+    _asana.write_gate(args)
     token = get_token()
     landed = {}  # name -> attachment gid, in --file order as they land
 
@@ -648,6 +649,7 @@ def main(argv=None) -> int:
     p.add_argument("--dry-run", action="store_true",
                    help="Print the files and the comment and exit without sending")
     _asana.add_token_args(p)
+    _asana.add_approved_arg(p)
     args = p.parse_args(argv)
     global _TOKEN_KWARGS
     _TOKEN_KWARGS = _asana.token_request(args)

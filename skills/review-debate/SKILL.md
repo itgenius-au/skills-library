@@ -171,7 +171,7 @@ Proposed Action: <what to do about it>
 
 Both models read the prompt files written in Step 3.
 
-Gemini (background call 1, caller timeout about 180 s). Keep `--stdin-file` for code/build with an input file; drop it for a file target and for codebase/decision/plan:
+Gemini (background call 1, caller timeout about 180 s). Keep `--stdin-file` for code/build with an input file; drop it for a file target and for codebase/decision/plan. Gemini runs on its default fast model in both rounds; add `--deep` only when the user asks for deep mode by name:
 
 ```bash
 <REVIEW_SKILLS>/review-with-gemini/gemini-exec.sh --dir <PROJECT_DIR> --timeout 170 --stdin-file <SCRATCH>/debate-input.txt --prompt-file <SCRATCH>/debate-r1-gemini.txt > <SCRATCH>/debate-r1-gemini-out.txt 2>&1

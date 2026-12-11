@@ -9,13 +9,15 @@ for you (`wrap_body()` in `scripts/_asana.py`).
 | `<strong>`, `<em>`, `<u>`, `<s>`, `<code>` | inline |
 | `<a href="...">text</a>` | a link |
 | `<a data-asana-gid="USER_GID"/>` | an @-mention; notifies that person |
+| `<a data-asana-email="name@example.com"/>` | resolved to `data-asana-gid` by `post_comment.py` and `edit_comment.py` |
+| `<img data-asana-gid="ATTACHMENT_GID"/>` | inline attachment in comments (`post_comment.py` / `edit_comment.py` only; no `src`) |
 | `<h1>`, `<h2>`, `<h3>` | headings |
 | `<hr>` | a rule; the comment shape puts it between the summary and the details |
 | `<ul>`, `<ol>`, `<li>` | lists, nested, with inline tags inside |
 | `<blockquote>`, `<pre>` | blocks |
 | `<table>`, `<tr>`, `<td>` | tables; use `<td><strong>` for a header row |
 
-**Not supported:** `<p>`, `<br>`, `<th>`, `<img>`, `<div>`. On a comment, one
+**Not supported:** `<p>`, `<br>`, `<th>`, `<img>` (except `<img data-asana-gid="..."/>` in comments), `<div>`. On a comment, one
 of them makes Asana store the WHOLE comment as escaped plain text (you see
 `&lt;p&gt;`). On a description, Asana answers `400 XML is invalid`. The
 scripts refuse these tags before they write.

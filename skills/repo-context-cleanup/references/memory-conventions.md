@@ -52,8 +52,10 @@ Give each file a **typed prefix**: `user_`, `feedback_`, `project_`, or `referen
 One line per entry, newest concern grouped with its topic, not by date:
 
 ```
-- [Title](file.md) - one-line hook
+- [Title](<topic-file>) - one-line hook
 ```
+
+`<topic-file>` is the topic file's name, for example `feedback_testing.md`.
 
 The **hook says only WHEN to recall** the entry. All detail lives in the topic file. A fat index line that restates the whole fact is the single most common cause of index bloat.
 
@@ -79,6 +81,8 @@ Do **not** put in memory:
 - Code patterns, file paths, architecture facts - those belong in CLAUDE.md or the code itself.
 - Anything already in a CLAUDE.md - duplication just spends the budget twice.
 - Anything trivially re-findable from `git log`, an API, a secret manager, or an active config.
+
+**Check for a shared home first.** Before you save a `feedback` or `reference` memory, ask whose agent would hit this. If any teammate's agent would, it belongs in a shared home, not in memory: a shared skill, a shared gotchas/reference file, or the project repo's docs. Memory keeps only what is private to the person (identity, preferences, approvals, their own ids and accounts). When knowledge moves to a shared home, retire the memory with no pointer left behind: check the shared copy line by line first, add what is missing, then archive the memory and drop its index line.
 
 ## Optional: version-controlled + symlink layout
 

@@ -16,9 +16,11 @@ Options:
     --start-on <YYYY-MM-DD> Start date (needs --due)
     --multi-home <gid>      Add the new task to an extra project (repeatable)
     --insert-after <gid>    Place the new subtask right after this sibling (needs --parent)
+    --custom-field <g>=<v>  Set a custom field at creation (repeatable)
     --workspace <gid>       Workspace for a --project create (default: workspace_gid,
                             or none with a token option: --project already sets it)
     --allow-duplicates      Skip the name-match check
+    --audience              Read-only: who would see this task; exit 0 internal, 3 otherwise
     --dry-run               Print the payload without posting
 
 By default the script refuses to create when a task with the same name already
@@ -71,17 +73,35 @@ def parse_args(argv=None):
     parser.add_argument("--due")
     parser.add_argument("--start-on", help="Start date YYYY-MM-DD (needs --due)")
     parser.add_argument("--multi-home", action="append", default=[])
+    parser.add_argument("--custom-field", action="append", default=[],
+                        help="<field_gid>=<value> (repeatable)")
     parser.add_argument(
         "--insert-after",
         help="Sibling task GID: place the new subtask right after it (needs --parent)",
     )
     parser.add_argument("--workspace", help="Workspace GID (default: workspace_gid in the config)")
     parser.add_argument("--allow-duplicates", action="store_true")
+    parser.add_argument(
+        "--internal-no-go", action="store_true",
+        help="Create without a go, but only after this same command runs the audience check for the "
+             "same flags and finds an internal audience under an agent account (exit 0). Any other "
+             "result refuses with nothing created.",
+    )
+    parser.add_argument(
+        "--audience", action="store_true",
+        help="Read-only: list who would see this task and exit 0 when all are internal accounts, "
+             "3 otherwise. Creates nothing.",
+    )
     parser.add_argument("--dry-run", action="store_true")
     _asana.add_token_args(parser)
+    _asana.add_approved_arg(parser)
     args = parser.parse_args(argv)
 
     args.token_kwargs = _asana.token_request(args)
+    if not args.project and not args.parent and _asana.WRITE_DEFAULTS["save_place_project"]:
+        args.project = _asana.WRITE_DEFAULTS["save_place_project"]
+        print(f"Using your default save place: project {args.project} (write_defaults.save_place)",
+              file=sys.stderr)
     if not args.project and not args.parent:
         parser.error("--project or --parent is required")
     if sum(bool(x) for x in (args.notes, args.notes_file, args.html_notes_file)) > 1:
@@ -89,6 +109,7 @@ def parse_args(argv=None):
     if args.section and not args.project:
         parser.error("--section needs --project")
     validate_dates(parser, args)
+    validate_custom_field_flags(parser, args)
     validate_insert_after_flag(parser, args)
     if args.workspace is not None and not args.workspace.strip().isdigit():
         parser.error("--workspace must be a workspace GID (digits only)")
@@ -130,6 +151,29 @@ def validate_dates(parser, args):
             parser.error(f"--start-on {args.start_on} is after --due {args.due}")
 
 
+def parse_custom_field(pair):
+    gid, sep, value = pair.partition("=")
+    if not sep or not (gid.isascii() and gid.isdigit()) or not value:
+        raise ValueError(f"bad --custom-field: {pair!r} (want field_gid=value)")
+    if len(value) == 10 and value[4] == "-" and value[7] == "-":
+        if strict_date(value) is None:
+            raise ValueError(f"bad --custom-field date: {value!r} (want YYYY-MM-DD)")
+        return gid, {"date": value}
+    return gid, value
+
+
+def validate_custom_field_flags(parser, args):
+    args.custom_fields = {}
+    for pair in args.custom_field:
+        try:
+            gid, value = parse_custom_field(pair)
+        except ValueError as exc:
+            parser.error(str(exc))
+        if gid in args.custom_fields:
+            parser.error(f"--custom-field {gid} given twice")
+        args.custom_fields[gid] = value
+
+
 def validate_insert_after_flag(parser, args):
     """--insert-after places a subtask only. Refuse every other use before
     anything is written, so the flag never silently does nothing."""
@@ -145,9 +189,8 @@ def validate_insert_after_flag(parser, args):
 
 def read_file_body_or_exit(path, flag_label):
     try:
-        with open(path) as f:
-            return f.read().strip()
-    except OSError as exc:
+        return _asana.read_text_file(path).strip()
+    except (OSError, ValueError) as exc:
         print(f"REFUSING: cannot read {flag_label} {path!r}: {exc}", file=sys.stderr)
         raise SystemExit(2)
 
@@ -167,6 +210,7 @@ def build_payload(args):
     elif args.html_notes_file:
         body = read_file_body_or_exit(args.html_notes_file, "--html-notes-file")
         try:
+            _asana.refuse_email_tags(body)
             data["html_notes"] = _asana.wrap_body(body)
         except ValueError as exc:
             print(f"REFUSING: --html-notes-file body is invalid: {exc}", file=sys.stderr)
@@ -175,6 +219,8 @@ def build_payload(args):
         data["due_on"] = args.due
     if args.start_on:
         data["start_on"] = args.start_on
+    if getattr(args, "custom_fields", None):
+        data["custom_fields"] = dict(args.custom_fields)
 
     if not args.parent:
         if args.workspace_gid:
@@ -515,8 +561,44 @@ def dry_run_author_line(args, payload):
     print("Author line: " + ("added" if added else "none (agent account)"))
 
 
+def audience_only(args):
+    """--audience: GETs only. Returns the exit code of the audience check."""
+    import audience_check
+    try:
+        token = _asana.fetch_token(**args.token_kwargs)
+    except subprocess.CalledProcessError as exc:
+        sys.exit(f"could not read secret {args.token_kwargs.get('secret_name', 'default')!r}: "
+                 f"{(exc.stderr or '').strip() or exc}")
+    blocked = None
+    extra, failures = [], []
+    texts = [args.notes or ""]
+    for path, flag in ((args.html_notes_file, "--html-notes-file"), (args.notes_file, "--notes-file")):
+        if path:
+            try:
+                texts.append(_asana.read_text_file(path))
+            except (OSError, SystemExit, UnicodeError):
+                blocked = blocked or f"could not read {flag}"
+    for text in texts:
+        people, found = audience_check.body_people(text)
+        extra += people
+        failures += found
+    return audience_check.run_new(
+        projects=[p for p in [args.project] + list(args.multi_home) if p],
+        parent=args.parent, assignee=args.assignee, followers=args.follower,
+        workspace=getattr(args, "workspace_gid", ""), token=token, blocked_reason=blocked,
+        extra_people=list(dict.fromkeys(extra)), extra_failures=failures)
+
+
 def main(argv=None):
     args = parse_args(argv)
+    if args.audience:
+        sys.exit(audience_only(args))
+    if args.internal_no_go and not args.dry_run:
+        code = audience_only(args)
+        if code != 0:
+            sys.exit(f"nothing created: --internal-no-go needs an internal audience under an agent "
+                     f"account (audience exit {code}). Show the draft to the user first.")
+    _asana.write_gate(args)
     payload = build_payload(args)
     if args.dry_run:
         if args.token_kwargs:

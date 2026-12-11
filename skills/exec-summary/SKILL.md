@@ -28,9 +28,9 @@ A status check also fires it: "where are we?", "what are we doing?", "what's lef
 
 Before you write, find these in the source:
 
-1. **The bottom line.** The answer, the state, or the recommendation, in 1-3 short sentences.
+1. **The bottom line.** The original issue or request in plain words, then the answer, the state, or the recommendation, in 1-3 short sentences.
 2. **The facts that matter to the decision.** Numbers, dates, names, cost, risk.
-3. **The decision the reader owns,** and the recommendation for each. A real choice (product, money, risk, trust). Not "may I proceed?".
+3. **The decision the reader owns,** and the recommendation for each. A real choice (product, money, risk, trust). Not "may I proceed?". Before you list a decision as open, read the live state of every place the reader could have answered it, such as the task's run files and a peer session's thread. A decision already answered is a fact, not a decision.
 4. **What happens next,** and who does it.
 
 Then check five honesty points. These go first in Key points, in bold, if they apply:
@@ -57,19 +57,23 @@ Use this shape by default:
 **Next steps**
 - <what happens next, and who does it>
 
-**Bottom line:** <1-3 short sentences, 30 words at most: the answer, state, or recommendation>
-
-Reply "go" to accept every recommendation, or answer by number.
+**Bottom line:** <1-3 short sentences, 60 words at most: first the original issue or request, then the answer, state, or recommendation>
 ```
 
+**When the summary has something to approve, show the ask with the `go-request` skill.** It shapes the decisions and adds the close: `**Go covers:**` above the bottom line when needed, and the reply line below it. With nothing to approve, the summary ends on the bottom line.
+
 - **The bottom line goes last,** just above the reply line, every time. The reader sees it as they answer and does not scroll back up.
-- **Number every decision** (1, 2, 3), even when there is only one. Label named options A and B. The reader can then reply by number, for example "1: yes, 2: B". Never cite a source document's own decision numbers (such as "D-3" or "item 12"): renumber 1, 2, 3 in the order you list them.
-- **Give a recommendation for every decision,** so the reader can accept them all at once. Use the source's recommendation where it has one. If the source gives none, recommend from the facts in the summary. If there is no basis for one, write "**No recommendation:** <why>" instead of inventing one, and name that item in the reply line (for example: Reply "go" to accept the recommendations, then answer 3).
-- **"go" is the approve-all reply.** It accepts every recommendation in that summary, and nothing outside it. "yes to all" means the same. "go" with named items (for example "go, 2: B") accepts every recommendation except the items named, which take the answer given. An item marked **No recommendation** still needs its own answer. Never ask for a suffix to "go" (a plan id, "all", a name): when the message puts one plan or action on the table, a plain "go" approves it, also where the calling skill binds the approval to one plan id: the go applies to the plan id that message showed.
+- **The bottom line stands alone.** A reader who reads only the bottom line must know what the issue was and where it stands now. Start with the original issue or request (what went wrong, or what was asked, and for whom), then give the outcome or the recommendation. Use 2-3 sentences when the issue needs them. Never give only the fix: "Fixed. Refunds need your approval." names no issue and leaves the reader guessing.
+- **Explain the work, do not compress the last report.** When the source is a build, plan or review report, the summary opens from zero: the problem in plain words and why it matters now, then what was built in one or two plain sentences (an analogy helps), then where it stands. Do not carry over the report's counts, review tallies, setting names or PR jargon. Test: after reading only the summary, could the reader say in their own words what was built and why?
+- **The decisions follow `go-request`:** a closed question, and a recommendation with its reason. Number every decision (1, 2, 3), even when there is only one. Label named options A and B. Never cite a source document's own decision numbers (such as "D-3" or "item 12"): renumber 1, 2, 3 in the order you list them.
+- **Take each recommendation from the source** where it has one. If the source gives none, recommend from the facts in the summary. If there is no basis for one, write "**No recommendation:** <why>" instead of inventing one, and name that item in the reply line.
+- **"go" is the approve-all reply.** It accepts every recommendation in that summary, and nothing outside it. "yes to all" means the same. "go" with named items (for example "go, 2: B") accepts every recommendation except the items named, which take the answer given. An item marked **No recommendation** still needs its own answer. Never ask for a suffix to "go" (a plan id, "all", a name): when the message puts one plan or action on the table, a plain "go" approves it.
 - Most summaries have one decision. Never list more than three. If there is no decision, write `**Decision needed:** none.` The reader then knows you checked.
 - Aim for **100-200 words**. Go up to 300 only for a large plan or spec. Never make it longer than the source.
+- **In an incident, or a thread that has run long,** the first 5 lines say what broke, the impact, and what is needed from the person. Put the plain answer to "did anything break, and does it matter" first and the detail after.
+- **When 3 or more decisions are open,** lead with the minimum plan and one go: what is done, the few steps that finish the job, and what gets parked. Park the rest as named follow-ups.
 - Write it in chat. Do not write a file unless the user asks.
-- If a full document exists, link it once at the end, as a reference. The reader must be able to decide without opening it.
+- If a full document exists, link it inline where you name it. The reader must be able to decide without opening it.
 
 ### Writing rules (Simplified Technical English + Zinsser)
 
@@ -81,7 +85,7 @@ These rules apply whatever output style the session uses.
 - **One term per concept.** Do not swap in synonyms.
 - **Translate jargon.** Keep a technical term only if the reader needs it to act (for example, the name of the thing they approve). Define it in plain words the first time. Once you translate a term, use only the plain word after that. Use one plain analogy for the hardest concept, if it helps.
 - **Spell out an abbreviation on first use,** even a well-known one: "Business Associate Agreement (BAA)", not a bare "BAA". The short form is fine after that.
-- **Cite the source in a few words, not a link:** "per the signed scope doc", "checked live today". A bare claim then does not read as a guess. Save the link for the one reference line at the end.
+- **Cite the source in a few words:** "per the [signed scope doc](url)", "checked live today". A bare claim then does not read as a guess. When the source, or any task, ticket, PR, session, file or space you name, has a URL, the name is a link inline, each time.
 - **Group a long list under bold headers.** When a section runs past 5 bullets, split it into groups. A header can be a full descriptive phrase ("**The vendor's HIPAA coverage for this product**"); trim the bullets, not the headers.
 - **Bold the load-bearing words:** numbers, dates, names, and the decision.
 - **Round numbers** to what the decision needs: "12.4k", not "12,387.52", unless the exact figure matters.
@@ -96,6 +100,8 @@ Simplifying is where errors get in. Before you send, re-read the source and chec
 - **Every number** matches the source (rounding is fine, a changed figure is not).
 - **Every "because" and "mainly".** The cause you give must be the main cause in the source. If the source splits a change into parts (for example more hours versus a higher rate), name the biggest part first.
 - **Nothing important is dropped** to make it shorter: a risk, a deadline, or an action already taken.
+- **The bottom line names the original issue.** Read it alone. If it does not say what the issue or request was, add that first.
+- **"You asked" quotes the reader.** Write "you asked" only for words the reader said or wrote, or for a step a hand-over tags with their request. Name any other source as it is ("the hand-over proposed", "an earlier session suggested"). When you cannot tell who it came from, say so.
 - **The analogy does not change the facts.** If it implies something the source does not say, cut it.
 
 ## When the user says "still too technical" or "simpler"
@@ -106,6 +112,7 @@ Shorter is not enough. Cut **concepts**, not only words:
 - Replace each technical term with what it does for the reader.
 - Add one analogy for the hardest idea.
 - Split any table cell that holds more than one number.
+- If the reader says they do not know what was built, start again from the problem; do not shorten the last summary.
 - Check if "simpler" hides a real objection. The reader may mean "you buried something I did not approve". If so, name that issue first, plainly.
 
 If the user corrects you, one short line of acknowledgement is fine ("Fair, too complex."). This line is not an opener. Then give the new version. Do not apologise at length.
@@ -120,12 +127,12 @@ If the user corrects you, one short line of acknowledgement is fine ("Fair, too 
 The calling skill owns **when** to summarize and **which sections** matter. This skill owns **how it reads**.
 
 - If the caller names its own sections, use them in that order instead of Key points / Decision needed / Next steps. Keep the bottom line last. (Example: "What gets built / Why / Decisions they still own".)
-- **The bottom line stays last in the whole message,** whatever the caller adds. If the caller shows more after the summary (a plan, a draft, a table), put the bottom line after that content, just above the closing reply line (the "go" line or the caller's own closing line). A caller's one-line notice or stop line that must come first stays first.
-- The caller's sections win over this skill's defaults. The word range, the 3-5 key points, and "link once" apply only to the default shape.
+- **The bottom line stays last in the whole message,** whatever the caller adds. If the caller shows more after the summary (a plan, a draft, a table), put the bottom line after that content, just above the reply line. A caller's one-line notice or stop line that must come first stays first.
+- The caller's sections win over this skill's defaults. The word range and the 3-5 key points apply only to the default shape. Inline links apply to every shape.
 - Never drop content a caller section requires in full: every name, every link, the evidence. Compress the prose around each item, not the list.
 - If the caller sets a bullet or word limit, obey it.
 - Number the decisions, each with a recommendation, in any section that asks the reader to decide, including a caller's own (for example "Decisions they still own").
-- The caller keeps its own gates. If the caller says "wait for approval", wait. If it says "hand straight off", do not add an approval question. Leave out the "go" reply line when the caller says "hand straight off" or supplies its own closing line (for example "Approve, or tell me what to change."). Still state any honesty point from Step 2 as a fact.
+- The caller keeps its own gates. If the caller says "wait for approval", wait. If it says "hand straight off", do not add an approval question. With "hand straight off" there is no ask, so there is no `go-request` close. Still state any honesty point from Step 2 as a fact.
 
 ## Example
 
@@ -134,24 +141,28 @@ Context: Claude just gave a 900-word diagnosis of a billing fault. The user says
 ```markdown
 **Key points**
 - A retry job ran twice after a timeout, so the same charge went out again.
-- **7 customers**, **USD 1,260** in total. No other month is affected.
-- The fix (a check that blocks duplicate charges) went live on **14 Mar**. No repeats since.
+- **14 customers**, **USD 3,420** in total. No other month is affected.
+- The fix (a check that blocks duplicate charges) went live on **3 Sep**. No repeats since.
 - **Nothing is refunded yet.**
 
 **Decision needed**
-1. Refund all 7 now (A), or wait for each customer to contact us (B)? **Recommend A:** the fault is ours, and refunds close it today.
-2. Send each affected customer a short apology email? **Recommend yes:** they will see two charges on their statement.
+1. Refund all 14 customers now? **Recommend:** yes: the fault is ours, and refunds close it today.
+2. Send each affected customer a short apology email? **Recommend:** yes: they will see two charges on their statement.
 
 **Next steps**
-- On your answers: refunds and emails go out today.
+- On your go: refunds and emails go out today.
 
-**Bottom line:** 7 customers were charged twice on 12 Mar. The cause is fixed. Refunds need your approval.
+**Go covers:** 14 refunds (USD 3,420, we pay) and 14 apology emails.
+**Bottom line:** 14 customers were charged twice on 1 Sep. The cause is fixed. Refunds need your approval.
 
-Reply "go" to accept every recommendation, or answer by number.
+Reply "go" to accept every recommendation, or tell me what to change.
 ```
+
+The last three lines are the `go-request` close.
 
 ## What this skill does not do
 
+- **The approval ask:** `go-request` owns how it reads (the decisions, what the go covers, the reply line).
 - **Session wraps and hand-off prompts:** use `session-wrap`.
 - **Posting the summary somewhere** (your task tracker, team chat, email): write it here, then post it with the tool for that system. Posting externally still needs the owner's approval.
 - **Marketing or customer-facing copy:** use `copy-humanizer`. Simplified Technical English flattens emotive copy.

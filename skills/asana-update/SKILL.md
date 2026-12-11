@@ -13,7 +13,7 @@ escaped text, and agent text that reads as if a person typed it.
 
 ## Setup
 
-You need Python 3.9 or later. The scripts use only the standard library.
+You need Python 3.9 or later. The scripts use only the standard library. Run `python3 scripts/check_setup.py` once per machine to verify your config and tokens without writing anything.
 
 1. **A token.** Use one of these (the scripts try them in this order):
    - `--token-secret <secret> [--token-project <project>]` on the command line:
@@ -36,6 +36,8 @@ You need Python 3.9 or later. The scripts use only the standard library.
 | `agent_user_gids` | Asana users that are agents or service accounts. Their writes get no author line. |
 | `author_label` | The name in the author line (default `Claude`). |
 | `default_sections` | `{"<project_gid>": "<section_gid>"}`: the section a new task lands in, for example each board's Inbox. |
+| `internal_domains` | Optional list of your internal email domains for `--audience` checks (empty by default, which treats every email as external). |
+| `write_defaults` | Optional `{"post_mode": "draft-first" \| "post", "max_summary_chars": 0, "tag_never": [], "tag_always": [], "save_place": {"asana_project_gid": ""}}`. |
 
 Values still set to the template placeholders (`your_...`, `you@example.com`,
 `Your Name`) count as unset. To find a gid, see
@@ -60,8 +62,9 @@ Values still set to the template placeholders (`your_...`, `you@example.com`,
    tells everyone that someone is working on it. Pass `--section`, or set
    `default_sections` for the boards you use.
 6. **Descriptions are append-only.** Asana keeps no description history: a
-   PUT of `html_notes` cannot be undone. Use `append_description.py`. Progress
-   notes belong in comments, not in the description.
+   PUT of `html_notes` cannot be undone. Use `append_description.py`, or
+   `replace_in_description.py` to fix an exact substring. Progress notes
+   belong in comments, not in the description.
 7. **A person's time entries use that person's token.** Asana locks a time
    entry to its creator. `log_time.py` uses your personal token.
 8. **Link every task you touched.** Format:
@@ -121,10 +124,19 @@ file is named with no link. `--skip-shape-check` overrides the refusal; use it
 only when the user asks for that shape.
 
 **Mentions.** `<a data-asana-gid="USER_GID"/>` is an @-mention and notifies
-that person. A mention does not subscribe them, so the scripts add every
-mentioned user as a follower after the post and read the followers back. A
-miss prints `PARTIAL ... Do not post the comment again` and never fails the
-run. `--no-follow` skips this; use it only for the subject of a private task.
+that person. `post_comment.py` and `edit_comment.py` also accept
+`<a data-asana-email="name@example.com"/>` and resolve it to a gid before
+posting. A mention does not subscribe them, so the scripts add every mentioned
+user as a follower after the post and read the followers back. A miss prints
+`PARTIAL ... Do not post the comment again` and never fails the run.
+`--no-follow` skips this; use it only for the subject of a private task.
+
+**Audience check.** Pass `--audience` (or run `audience_check.py`) to list
+everyone who can see the task or new task and check their domains against
+`internal_domains` (exit 0 internal under an agent token, 3 external or
+unverifiable, 4 internal under a person's own token). `--internal-no-go` runs
+the check inside `post_comment.py` or `create_task.py` and refuses unless it
+exits 0.
 
 ### Write style inside a comment
 
@@ -164,7 +176,7 @@ write with a person's token starts with an italic line:
 - **Drafts:** show the line at the top of the draft. The `post_comment.py`,
   `edit_comment.py` and `append_description.py` dry runs show it.
 
-### Fix a comment in place: `edit_comment.py`
+### Fix, delete or like a comment: `edit_comment.py`, `delete_comment.py`, `like_story.py`
 
 When a comment is wrong, edit it. Do not delete it and post again: a repost
 loses its place in the thread and notifies everyone twice.
@@ -172,14 +184,18 @@ loses its place in the thread and notifies everyone twice.
 ```bash
 python3 scripts/edit_comment.py <story_gid> --html-file /tmp/fixed.html --dry-run
 python3 scripts/edit_comment.py <story_gid> --html-file /tmp/fixed.html
+python3 scripts/delete_comment.py <story_gid> --dry-run
+python3 scripts/like_story.py <task> --author-gid <user_gid> --personal
 ```
 
 - The story gid is in the `Posted story <gid>` line that `post_comment.py`
   prints.
-- It refuses unless the story is a comment written by the token's own user
-  (Asana lets only the author edit a comment).
+- `edit_comment.py` and `delete_comment.py` refuse unless the story is a
+  comment written by the token's own user (Asana lets only the author edit or
+  delete a comment).
 - The new body REPLACES the old one, and Asana keeps no old version. The dry
-  run prints the old text: keep it if the record matters.
+  run prints the old text: keep it if the record matters. See
+  [`references/comment-ops.md`](references/comment-ops.md).
 
 ### Attach files: `attach_file.py`
 
@@ -210,6 +226,9 @@ python3 scripts/attach_file.py <task> --file /tmp/handover.md --file /tmp/result
   `*.pem`, `*key*.json`, "secret", "token", "credential"), files over 100 MB,
   and body tags Asana rejects. Exit codes: 0 done, 2 verify failed, 3 name
   already on the task, 4 bad input or API error.
+- To download or remove attachments (with automatic backup first), use
+  `download_attachments.py` and `delete_attachment.py`
+  ([`references/attachments.md`](references/attachments.md)).
 
 ### Create a task: `create_task.py`
 
@@ -238,10 +257,14 @@ python3 scripts/create_task.py --project <project_gid> --name "..." --multi-home
   land.
 - `--insert-after <sibling_gid>` puts a new subtask after that sibling.
 - `--start-on YYYY-MM-DD` (with `--due`) sets a start date.
-- It sets no custom fields. Follow it with
-  `update_task.py <new gid> --custom-field <field_gid>=<value>`.
+- `--custom-field <field_gid>=<value>` sets custom fields at creation
+  (repeatable). Post-create field updates go through `update_task.py`.
 - **Naming:** a short Title Case noun phrase that names the thing, 3 to 8
   words. Scope detail goes in the description.
+- For project creation from a template, project membership, project fields/archiving,
+  and portfolio items, see [`references/projects.md`](references/projects.md)
+  (`create_project_from_template.py`, `add_project_member.py`,
+  `update_project.py`, `add_portfolio_item.py`).
 
 ### Update fields: `update_task.py`
 
@@ -249,18 +272,31 @@ python3 scripts/create_task.py --project <project_gid> --name "..." --multi-home
 python3 scripts/update_task.py <task> --assignee <user_gid>
 python3 scripts/update_task.py <task> --unassign
 python3 scripts/update_task.py <task> --due 2026-05-01
+python3 scripts/update_task.py <task> --clear-due
 python3 scripts/update_task.py <task> --complete
 python3 scripts/update_task.py <task> --custom-field <field_gid>=<option_gid>   # enum
 python3 scripts/update_task.py <task> --custom-field <field_gid>=2026-04-22     # date
 python3 scripts/update_task.py <task> --multi-field <field_gid>=<option_gid>,<option_gid>
+python3 scripts/update_task.py <task> --clear-field <field_gid>
 python3 scripts/update_task.py <task> --status-option <option_gid>  # a custom task type's status
 python3 scripts/update_task.py <task> --add-project <project_gid>=<section_gid>
+python3 scripts/update_task.py <task> --move-section <project_gid>=<section_gid>
+python3 scripts/update_task.py <task> --parent <parent_gid_or_url>
+python3 scripts/update_task.py <task> --remove-project <project_gid>
+python3 scripts/update_task.py <task> --add-tag <tag_gid>
+python3 scripts/update_task.py <task> --add-follower <email_or_gid>
+python3 scripts/update_task.py <task> --remove-follower <user_gid>
 ```
 
 Enum fields take the option gid, not the display name. Date fields take
 `YYYY-MM-DD`. A multi-enum field needs `--multi-field`, and the list REPLACES
 the field's values, so pass the full new set. `--add-project` keeps the task in
-its other projects and leaves a project it is already in alone.
+its other projects and leaves a project it is already in alone. See
+[`references/update-fields.md`](references/update-fields.md) for field traps
+and [`references/field-admin.md`](references/field-admin.md) for section and
+custom-field admin (`create_section.py`, `add_enum_option.py`,
+`rename_enum_option.py`, `create_custom_field.py`, `rename_custom_field.py`,
+`retire_custom_field.py`).
 
 ### Complete a task when the work is done
 
@@ -273,21 +309,24 @@ When the session finishes what a task asks for, offer to mark it complete.
   subtasks.
 - Never complete a task to hide it.
 
-### Append to a description: `append_description.py`
+### Append or fix a description: `append_description.py`, `replace_in_description.py`
 
 ```bash
 python3 scripts/append_description.py <task> --html-file /tmp/new-section.html
+python3 scripts/replace_in_description.py <task> --old "<exact text>" --new "<text>" --dry-run
 ```
 
-It reads the current description, joins the new block after an `<hr>`, and
-writes the result. Before you run it again, check that the block is not
-already there.
+`append_description.py` reads the current description, joins the new block
+after an `<hr>`, and writes the result. `replace_in_description.py` replaces an
+exact substring in place with a dry-run match check and read-back. Before you
+append again, check that the block is not already there.
 
 ### Search: `find_task.py`
 
 ```bash
 python3 scripts/find_task.py --query "quarterly report"
 python3 scripts/find_task.py --query "welcome email" --project <project_gid>
+python3 scripts/find_task.py --query-file /tmp/query.txt
 ```
 
 **A miss is not proof the task does not exist.** Asana search returns at most
@@ -296,21 +335,25 @@ lists exact name matches first and warns at the cap. `--project` never matches
 a task that is in no project. If you know the gid, read it with
 `read_task.py`. Asana's search endpoint needs a paid workspace.
 
-### Log time: `log_time.py`
+### Log or edit time: `log_time.py`, `edit_time_entry.py`
 
 ```bash
 python3 scripts/log_time.py <task> --minutes 30
 python3 scripts/log_time.py <task> --minutes 45 --date 2026-04-20
+python3 scripts/edit_time_entry.py --task <task> --list
+python3 scripts/edit_time_entry.py <entry_gid> --minutes 45 --dry-run
 ```
 
 For the user's own time only. It uses `personal_token_secret` or
 `ASANA_PERSONAL_TOKEN` when set, else the normal token. An entry made with a
-shared account shows the wrong name, and the user cannot edit it later.
+shared account shows the wrong name, and the user cannot edit it later. See
+[`references/time-entries.md`](references/time-entries.md).
 
 ### Read a task: `read_task.py`
 
 ```bash
-python3 scripts/read_task.py <task>               # parents, fields, notes, every story, subtasks
+python3 scripts/read_task.py <task>               # parents (name/link), fields, notes, every story, subtasks
+python3 scripts/read_task.py <task> --parent-notes  # include parent assignee, completed state and notes
 python3 scripts/read_task.py <task> --depth 2     # subtasks two levels down, in full
 python3 scripts/read_task.py <task> --comments-only
 python3 scripts/read_task.py <task> --json
@@ -343,9 +386,9 @@ python3 scripts/post_comment.py <task> --html-file /tmp/comment.html --dry-run \
 
 - **A comment on a task** (`POST /tasks/{gid}/stories`) is what people usually
   mean by "an update". Use `post_comment.py`.
-- **A project status update** (`POST /projects/{gid}/project_statuses`) is a
-  separate Asana feature. Use it only when the user says *project* status.
-  There is no script for it: confirm the intent first.
+- **A project status update** (`POST /status_updates`) is a separate Asana
+  feature (`post_status_update.py <project> --title "..." --status on_track|at_risk|off_track|on_hold|complete --text "..." [--dry-run]`).
+  Use it only when the user says *project* status, and let the user pick `--status`.
 - **"Post status to the tasks"** means a comment on each task.
 
 ## After writing
@@ -373,9 +416,9 @@ python3 scripts/post_comment.py <task> --html-file /tmp/comment.html --dry-run \
   the field again if a rule changed it.
 - **A one-off write through `_asana.request` returns 400 "did not wrap object
   properties in a data object".** Pass `data={"data": {...}}`.
-- **You need to clear an enum custom field.** The scripts cannot set an enum
-  field to empty. Say so in your report, name the field and the task, and ask
-  the user to clear it in Asana. Do not clear it with a hand-written call.
+- **You need to clear an enum custom field.** Use
+  `update_task.py <task> --clear-field <field_gid>` (or `--clear-due` for due
+  dates). Do not clear a field with a hand-written API call.
 
 ## Tests
 

@@ -37,6 +37,10 @@
 #     CLAUDE_CODE_SUBAGENT_MODEL_FORCE=1 (a backstop: with --tools the reviewer has no Agent tool).
 #   - --output-format text    : plain text. NB: text mode emits the whole answer at COMPLETION, not
 #                               streamed (see the watchdog note below).
+#   - --session-id UUID       : names the session (when python3 is present), so the wrapper can find
+#                               its transcript. When the final message holds no `MODEL:` line and the
+#                               transcript holds a longer text that does, the wrapper recovers it and
+#                               prints ::FABLE-RECOVERED:: on stderr (recover_report.py).
 #   - < /dev/null             : never blocks waiting on stdin.
 #   - runs with cwd = --dir so file reads resolve against the target repo.
 #
@@ -106,6 +110,7 @@ PROMPT_FILE=""
 PID=""
 OUT=""
 ERR=""
+REC=""
 EXTRA_DIRS=()
 DIFF_RANGE=""
 CTX_DIR=""
@@ -149,7 +154,7 @@ fi
 # because the launch runs under `set -m`. The traps go in before any temp file or dir exists,
 # so every later exit (a die, a signal) removes them.
 kill_tree() { kill -9 "-$PID" 2>/dev/null || kill -9 "$PID" 2>/dev/null; }
-cleanup() { [ -n "${PID:-}" ] && kill_tree; rm -f "${OUT:-}" "${ERR:-}"; [ -z "${CTX_DIR:-}" ] || rm -rf "$CTX_DIR"; }
+cleanup() { [ -n "${PID:-}" ] && kill_tree; rm -f "${OUT:-}" "${ERR:-}" "${REC:-}"; [ -z "${CTX_DIR:-}" ] || rm -rf "$CTX_DIR"; }
 trap cleanup EXIT
 trap 'cleanup; exit 130' INT TERM
 
@@ -218,6 +223,12 @@ CLAUDE_ARGS+=( --effort "$EFFORT"
 for d in ${EXTRA_DIRS+"${EXTRA_DIRS[@]}"}; do
   CLAUDE_ARGS+=( --add-dir "$d" )
 done
+# -I: this runs in the caller's folder, often the repo under review, and a planted uuid.py must not load.
+SESSION_ID=""
+if command -v python3 >/dev/null 2>&1; then
+  SESSION_ID="$(python3 -I -c 'import uuid; print(uuid.uuid4())' 2>/dev/null)" || SESSION_ID=""
+fi
+[ -z "$SESSION_ID" ] || CLAUDE_ARGS+=( --session-id "$SESSION_ID" )
 
 OUT="$(mktemp -t fable-exec.XXXXXX)" || die "mktemp failed (no writable temp dir?)"
 ERR="$(mktemp -t fable-exec-err.XXXXXX)" || die "mktemp failed (no writable temp dir?)"
@@ -234,8 +245,8 @@ set +m
 WAITED=0
 STATE="ok"   # ok | timeout
 while kill -0 "$PID" 2>/dev/null; do
-  sleep 3
-  WAITED=$((WAITED + 3))
+  sleep 1
+  WAITED=$((WAITED + 1))
   # If it exited during the sleep, stop watching and let `wait` collect the real rc.
   kill -0 "$PID" 2>/dev/null || break
   if [ "$WAITED" -ge "$TIMEOUT" ]; then
@@ -251,7 +262,24 @@ fi
 wait "$PID"; rc=$?
 PID=""          # reaped - don't let the EXIT trap kill an unrelated reused pid
 cat "$ERR" >&2  # forward claude's own stderr (startup warnings etc.) - keep it OUT of the review on stdout
-cat "$OUT"      # the review itself: clean stdout so your MODEL: line leads
+
+# A finished run with no MODEL: line may have ended on a note, with its report earlier in the transcript.
+# A recovered text must also be longer than the final message: a short opening note can carry the line.
+RECOVERED=0
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)"
+if [ "$rc" = 0 ] && [ -n "$SESSION_ID" ] && command -v python3 >/dev/null 2>&1 && ! grep -q '^MODEL:' "$OUT"; then
+  REC="$(mktemp -t fable-rec.XXXXXX)" || REC=""
+  if [ -n "$REC" ] && python3 -I "$SCRIPT_DIR/recover_report.py" "$SESSION_ID" > "$REC" 2>/dev/null \
+     && [ "$(wc -c < "$REC")" -gt "$(wc -c < "$OUT")" ]; then
+    RECOVERED=1
+  fi
+fi
+if [ "$RECOVERED" = 1 ]; then
+  echo "::FABLE-RECOVERED:: the final message had no MODEL: line; printing the report from the session transcript ($SESSION_ID). It ended on: $(head -c 200 "$OUT" | tr '\n' ' ')" >&2
+  cat "$REC"
+else
+  cat "$OUT"    # the review itself: clean stdout so your MODEL: line leads
+fi
 
 # Surface the not-logged-in case as a distinct code so a caller never mistakes an auth failure
 # for a clean review. Gate on rc!=0 so a review whose text happens to mention "not logged in"

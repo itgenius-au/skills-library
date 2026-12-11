@@ -22,6 +22,7 @@ neither, they use the token above.
 
 import html
 import http.client
+import importlib.util
 import json
 import os
 import re
@@ -32,6 +33,35 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+
+
+def use_utf8_streams() -> None:
+    """Make stdout and stderr UTF-8 and never raise on a character they cannot show."""
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if reconfigure is None:
+            continue
+        try:
+            reconfigure(encoding="utf-8", errors="replace")
+        except (OSError, ValueError):
+            pass
+
+
+def read_text_file(path: str) -> str:
+    """Read a body file (HTML, notes, pairs) as UTF-8, dropping any leading BOM."""
+    with open(path, encoding="utf-8-sig") as handle:
+        return handle.read()
+
+
+def read_stdin_text() -> str:
+    """Read all of stdin as UTF-8. Falls back to sys.stdin.read() for test doubles."""
+    buffer = getattr(sys.stdin, "buffer", None)
+    if buffer is None:
+        return sys.stdin.read()
+    return buffer.read().decode("utf-8-sig")
+
+
+use_utf8_streams()
 
 BASE_URL = "https://app.asana.com/api/1.0"
 TEMPLATE = "templates/asana-update.config.example.json"
@@ -101,6 +131,42 @@ _SECTIONS = CONFIG.get("default_sections")
 DEFAULT_SECTIONS = ({str(k): str(v) for k, v in _SECTIONS.items()}
                     if isinstance(_SECTIONS, dict) else {})
 AUTHOR_LABEL = _cfg_str(CONFIG.get("author_label")) or "Claude"
+
+
+def _load_defaults():
+    """Load the sibling _defaults.py by path so callers without sys.path entry still work."""
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "_defaults.py")
+    spec = importlib.util.spec_from_file_location("_defaults", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    sys.modules["_defaults"] = mod
+    return mod
+
+
+_defaults = _load_defaults()
+
+WRITE_DEFAULTS, WRITE_DEFAULTS_PROBLEM = _defaults.parse(CONFIG.get("write_defaults"))
+
+
+def write_gate(args) -> None:
+    """Stop a live write that write_defaults.post_mode says to show first."""
+    msg = _defaults.gate_message(WRITE_DEFAULTS, WRITE_DEFAULTS_PROBLEM,
+                                 getattr(args, "approved", False), getattr(args, "dry_run", False))
+    if msg:
+        sys.exit(msg)
+
+
+def add_approved_arg(parser) -> None:
+    parser.add_argument("--approved", action="store_true",
+                        help="The user has seen this write and said go. Needed only when "
+                             "write_defaults.post_mode is draft-first in your config.")
+
+
+def profile_workspace(args) -> str:
+    """Compatibility helper; public config uses --token-secret / --workspace directly."""
+    return ""
+
+
 _AUTHOR_CACHE = {}
 _TOKEN_CACHE = {}
 # Tokens that are probably a person's own PAT (an explicit secret, or the
@@ -254,6 +320,24 @@ def token_request(args) -> dict:
     return kwargs
 
 
+def _mask_token(text: str, token: str) -> str:
+    if not token:
+        return text
+    return text.replace(token, "[token]").replace(urllib.parse.quote(token, safe=""), "[token]")
+
+
+def _error_summary(raw_body: str, token: str = "") -> str:
+    """Token-masked errors[].message strings (300 chars each) of a JSON error body, else its length."""
+    try:
+        errors = json.loads(raw_body).get("errors")
+        messages = [_mask_token(e["message"], token)[:300] for e in errors
+                    if isinstance(e, dict) and isinstance(e.get("message"), str)
+                    and e["message"]]
+    except (ValueError, AttributeError, TypeError):
+        messages = []
+    return "\n".join(messages) if messages else f"<error body not shown: {len(raw_body)} chars>"
+
+
 def request(method: str, path: str, token: str, data=None, params=None):
     """Authenticated Asana API call. Returns parsed JSON, raises on HTTP error.
 
@@ -279,10 +363,10 @@ def request(method: str, path: str, token: str, data=None, params=None):
                 return json.loads(response.read())
         except urllib.error.HTTPError as exc:
             try:
-                error_body = exc.read().decode(errors="replace")
+                error_text = _error_summary(exc.read().decode(errors="replace"), token)
             except Exception as body_exc:
-                error_body = f"<body unavailable: {type(body_exc).__name__}>"
-            print(f"HTTP {exc.code} {method} {path}\n{error_body}", file=sys.stderr)
+                error_text = f"<body unavailable: {type(body_exc).__name__}>"
+            print(f"HTTP {exc.code} {method} {path}\n{error_text}", file=sys.stderr)
             if exc.code == 429:
                 retry_after = exc.headers.get("Retry-After") if exc.headers else None
                 try:
@@ -383,6 +467,102 @@ def extract_task_gid(url_or_gid: str) -> str:
 _ANCHOR_RE = re.compile(r"<a\b[^>]*>", re.IGNORECASE)
 _GID_ATTR_RE = re.compile(r"""\bdata-asana-gid\s*=\s*["'](\d+)["']""", re.IGNORECASE)
 _TYPE_ATTR_RE = re.compile(r"""\bdata-asana-type\s*=\s*["']([a-z_]+)["']""", re.IGNORECASE)
+
+_EMAIL_ATTR_RE = re.compile(r"\bdata-asana-email\b", re.IGNORECASE)
+_EMAIL_TAG_RE = re.compile(
+    r"""^<a\s+data-asana-email\s*=\s*(["'])([^"'<>\s]+@[^"'<>\s@]+\.[^"'<>\s@]+)\1\s*/>$""",
+    re.IGNORECASE,
+)
+
+
+class MentionLookupError(ValueError):
+    """The user lookup itself failed (network or HTTP), not "no such user"."""
+
+
+def resolve_email_mentions(html: str, token: str, workspace: str = WORKSPACE,
+                           resolved: dict = None) -> str:
+    """Replace each <a data-asana-email="x@y.z"/> with <a data-asana-gid="GID"/>."""
+    if not html or not _EMAIL_ATTR_RE.search(html):
+        return html
+    cache = {} if resolved is None else resolved
+    seen = {}
+
+    def swap(match):
+        tag = match.group(0)
+        if not _EMAIL_ATTR_RE.search(tag):
+            return tag
+        parsed = _EMAIL_TAG_RE.match(tag)
+        if not parsed:
+            raise ValueError(f"malformed mention tag (want "
+                             f"<a data-asana-email=\"name@example.com\"/>): {tag}")
+        email = parsed.group(2)
+        key = email.lower()
+        if key not in seen:
+            try:
+                seen[key] = resolve_user_gid(email, token, workspace)
+            except SystemExit:
+                raise ValueError(f"cannot resolve the mention email to an Asana user: {email}")
+            except Exception as exc:
+                raise MentionLookupError(
+                    f"could not look up the mention email {email} "
+                    f"({type(exc).__name__})") from None
+            cache[email] = seen[key]
+        return f'<a data-asana-gid="{seen[key]}"/>'
+
+    return _ANCHOR_RE.sub(swap, html)
+
+
+def resolve_mentions_in_body(html, get_token, dry_run, verb, workspace=WORKSPACE,
+                             follow=True):
+    """Run resolve_email_mentions for a script; return (html, token or None)."""
+    if not html or not _EMAIL_ATTR_RE.search(html):
+        return html, None
+    try:
+        token = get_token()
+    except (subprocess.CalledProcessError, SystemExit, OSError):
+        if not dry_run:
+            raise
+        _print_pending(html, follow)
+        return _preview_unresolved(html), None
+    found = {}
+    try:
+        html = resolve_email_mentions(html, token, workspace, resolved=found)
+    except MentionLookupError as exc:
+        if not dry_run:
+            sys.exit(f"nothing {verb}: {exc}")
+        _print_pending(html, follow)
+        return _preview_unresolved(html), token
+    except ValueError as exc:
+        sys.exit(f"nothing {verb}: {exc}")
+    if dry_run:
+        for email, gid in found.items():
+            print(f"Mention: {email} -> {gid}")
+    return html, token
+
+
+def _print_pending(html, follow) -> None:
+    emails = _emails_in(html)
+    for email in emails:
+        print(f"Mention: {email} -> (resolved at send)")
+    if emails and follow:
+        print("Will add as followers (by email, resolved at send): " + ", ".join(emails))
+
+
+def _preview_unresolved(html) -> str:
+    """Dry run only: show an unresolved email tag as plain text."""
+    def swap(match):
+        m = _EMAIL_TAG_RE.match(match.group(0))
+        return f"@{m.group(2)} (resolved at send)" if m else match.group(0)
+    return _ANCHOR_RE.sub(swap, html)
+
+
+def _emails_in(html) -> list:
+    out = []
+    for tag in _ANCHOR_RE.findall(html):
+        m = _EMAIL_TAG_RE.match(tag)
+        if m and m.group(2) not in out:
+            out.append(m.group(2))
+    return out
 
 
 def mentioned_user_gids(html) -> list:
@@ -488,21 +668,33 @@ ALLOWED_TAGS = frozenset({
     "blockquote", "pre", "h1", "h2", "h3", "hr", "table", "tr", "td",
 })
 _TAG_RE = re.compile(r"</?([a-zA-Z][a-zA-Z0-9]*)")
+_INLINE_IMG_RE = re.compile(r'<img data-asana-gid="\d+"/>')
 
 
-def unsupported_tags(html: str) -> list:
+def unsupported_tags(html: str, allow_inline_images: bool = False) -> list:
     """Return the sorted tag names Asana rich text would reject (empty = safe)."""
+    if allow_inline_images:
+        html = _INLINE_IMG_RE.sub("", html or "")
     return sorted({t.lower() for t in _TAG_RE.findall(html or "")} - ALLOWED_TAGS)
 
 
-def wrap_body(html: str) -> str:
+def refuse_email_tags(html) -> None:
+    """Fail closed for writers that do not resolve data-asana-email."""
+    if _EMAIL_ATTR_RE.search(html or ""):
+        raise ValueError("unresolved <a data-asana-email=...> mention: this script does "
+                         "not resolve emails. Use data-asana-gid, or post_comment.py / "
+                         "edit_comment.py.")
+
+
+def wrap_body(html: str, allow_inline_images: bool = False) -> str:
     """Ensure html is wrapped in <body>...</body>. Asana requires it for rich text.
 
     Also compacts whitespace inside <ul>/<ol> so lists render as tight bullets
     (see _compact_lists for the why). Raises ValueError on a tag Asana would
     reject, because a comment with one is silently turned into escaped text.
     """
-    bad = unsupported_tags(html)
+    refuse_email_tags(html)
+    bad = unsupported_tags(html, allow_inline_images)
     if bad:
         raise ValueError(
             "unsupported Asana rich-text tag(s): " + ", ".join(f"<{t}>" for t in bad)
@@ -676,12 +868,19 @@ def _plain_len(html_fragment: str) -> int:
     return len(" ".join(text.split()))
 
 
-def shape_problems(body: str, is_html: bool = True):
+def shape_problems(body: str, is_html: bool = True, summary_limit: int = 0):
     """Check a comment body against the comment shape.
 
     Returns (blocking, warnings): two lists of one-line messages. A blocking
     problem stops a live post unless the caller passes --skip-shape-check."""
     blocking, warnings = [], []
+    if summary_limit:
+        top = _HR_RE.split(body or "", maxsplit=1)[0] if is_html else html.escape(body or "", quote=False)
+        if _plain_len(top) > summary_limit:
+            blocking.append(
+                f"the summary is {_plain_len(top)} characters and your limit is "
+                f"{summary_limit} (write_defaults.max_summary_chars): cut it, or move "
+                "detail below an <hr>")
     if not is_html:
         if _plain_len(html.escape(body or "", quote=False)) > WALL_CHARS:
             blocking.append(
@@ -704,3 +903,60 @@ def shape_problems(body: str, is_html: bool = True):
             "the comment names a file but has no link: name every file, doc or "
             'task as <a href="...">name</a>')
     return blocking, warnings
+
+
+def email_aliases(values, token, workspace=WORKSPACE) -> dict:
+    """{email: gid} for each email in `values` that resolves to an Asana user."""
+    out = {}
+    for value in values:
+        if "@" in value and value not in out:
+            try:
+                out[value] = str(resolve_user_gid(value, token, workspace))
+            except (Exception, SystemExit):
+                pass
+    return out
+
+
+def tag_check(emails_named, mention_gids, get_token, workspace=WORKSPACE):
+    """(blocking, warnings) from the user's tag_never / tag_always rules."""
+    d = WRITE_DEFAULTS
+    if not d["tag_never"] and not d["tag_always"]:
+        return [], []
+    values = set(d["tag_never"]) | set(d["tag_always"]) | {e.lower() for e in emails_named}
+    aliases = {}
+    if any("@" in v for v in values):
+        try:
+            token = get_token()
+        except (Exception, SystemExit):
+            token = None
+        if token:
+            aliases = email_aliases(values, token, workspace)
+    return _defaults.tag_problems(d, emails_named, mention_gids, aliases)
+
+
+def target_check_lines(task_gid, token, tagged=()):
+    """Lines that answer 'which task, which account, who is tagged' for a draft."""
+    try:
+        me = request("GET", "/users/me", token, params={"opt_fields": "name,email"})["data"]
+        account = f"{me.get('name')} <{me.get('email') or 'no email: an agent account'}>"
+    except Exception:
+        account = "unknown (could not read the token's owner)"
+    try:
+        t = request("GET", f"/tasks/{task_gid}", token, params={"opt_fields": (
+            "name,completed,assignee.name,parent.name,workspace.name,"
+            "memberships.project.name,memberships.section.name")})["data"]
+    except Exception as exc:
+        return [f"Target check: could not read the task ({type(exc).__name__})"]
+    places = "; ".join(
+        f"{(m.get('project') or {}).get('name', '?')} > {(m.get('section') or {}).get('name', '-')}"
+        for m in t.get("memberships") or []) or "none"
+    parent = (t.get("parent") or {}).get("name")
+    return [
+        f"Target check: task \"{t.get('name')}\" ({task_url(task_gid)})"
+        + (f", a subtask of \"{parent}\"" if parent else ", a top-level task")
+        + (", COMPLETED" if t.get("completed") else ""),
+        f"Target check: posting as {account}; "
+        f"workspace {(t.get('workspace') or {}).get('name', '?')}; "
+        f"in {places}; assignee {(t.get('assignee') or {}).get('name', 'nobody')}",
+        "Target check: tagging " + (", ".join(tagged) if tagged else "nobody"),
+    ]

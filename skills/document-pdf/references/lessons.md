@@ -22,6 +22,11 @@ Mined from many real document sessions (reports, memos, agreements, evidence pac
 | An e-sign connector needed a public URL for the file | Do not use that route for confidential documents |
 | Reflowing a lawyer's Word file moved the signature lines | LibreOffice for faithful conversion; place fields by coordinates |
 | Drafts grew long; the requester cut them back each time | Brief by default; no unasked annexures or disclaimers |
-| Reviews found real drafting errors (a payment trigger with no date, a release undone by its own carve-out) | Review swarm for money, releases and ownership changes |
+| Reviews found real drafting errors (a payment trigger with no date, a release undone by its own carve-out, "ex gratia" wording that lets the payee keep both) | Review swarm for money, releases, employment and shares |
 | Working files sat in a worktree that was about to be deleted | Git-ignored working folder, backed up to private storage before cleanup |
 | The requester wanted to check the live e-sign document before others signed | The internal approver is signer1; others in any order |
+| No LibreOffice on the host (no sudo) for a third party's Word file; `DOCPROPERTY` fields came out blank or as field codes | Cloud-doc export with the fields flattened first, then check the page count and signature lines (`toolchain.md`) |
+| An upload size limit; re-rendering an already-CCITT scan as greyscale made it bigger, and a thresholded stamp can vanish | `shrink_scanned_pdf.py` checks `pdfimages -list` first, falls back per page, and the certificate, stamp and receipt pages get viewed |
+| Long tables: the default stylesheet sets `table { page-break-inside: avoid }`, so a table longer than one page moved whole to page 2 and left page 1 blank | For long tables, pass an extra `--css` file with `table { break-inside: auto !important; page-break-inside: auto !important; width: 100% !important; font-size: 8.5pt !important; table-layout: fixed; }`, `th, td { padding: 1.5pt 5pt !important; line-height: 1.2 !important; }`, `tr { break-inside: avoid; }` and `thead { display: table-header-group; }`. The same pages then fit in about 60% of the space |
+| Dozens of drafts under mixed status prefixes filled a shared folder | One `YYMM <Matter>` subfolder; current versions only; old ones to `Superseded drafts`; no status words in names |
+| A termination deed narrated the old arrangement in detail and grew long; the requester cut it down with no loss of effect | Least facts: end by class, do not narrate the past |

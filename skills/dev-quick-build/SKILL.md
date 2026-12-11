@@ -23,38 +23,18 @@ the production URL and the deploy record says so.
 > plan-driven path. Wire this skill to your project's own build/deploy playbook where one
 > exists.
 
-> **Deploy is part of the job, not a separate approval.** Invoking Quick Build IS
-> the decision to ship on green. A request that fits the scope gate runs the FULL
-> pipeline *through production deploy* the moment every gate passes - you do NOT
-> pause to ask "should I deploy?" on a clean build. The word "deploy" does not have
-> to appear: **"fix this", "quick fix", "tweak this", "sort the table", "build X"**
-> all mean build-AND-ship here. This is a deliberate, standing override of a
-> "confirm before deploy" default, scoped to this flow (full detail + the exhaustive
-> stop-list in Phase 7). The ONLY reasons to stop are: a mandatory gate fails or
-> cannot run, the scope gate trips mid-build (migration / authz / multi-subsystem),
-> a cost-saving build misses its code budget or pass mark, or a genuine
-> product/design/trust decision surfaces. "Wait for approval on a passing build" is
-> never one of them. If you catch yourself asking the user to okay a green deploy,
-> re-read this line and proceed instead.
+> **One go, then ship on green.** The go table from `dev-brainstorming` (or this request, when it fits the scope
+> gate and no table exists) is the whole approval: its deploy line decides whether this run ends push-ready or
+> deploys on green through the house path (`dev-deploy-safely` gates). A direct request such as "fix this",
+> "sort the table" or "build X" that fits the scope gate is itself the deploy grant: invoking Quick Build IS
+> the decision to ship on green without pausing for a second sign-off. Stop only when a mandatory gate fails or
+> cannot run, the scope gate trips (migration, authz, several subsystems), a cost-saving build misses its budget,
+> or a trust or authz decision surfaces (red lane, below).
 
-> **Ship it LIVE, not dark.** "Done" means the change is serving real users in
-> production, observably doing its job. "Dark" has TWO forms and BOTH are banned as a
-> dev-quick-build end state: **(1) a 0%-traffic revision** - a Cloud Run (or other
-> traffic-split) revision deployed with no traffic and never flipped to 100%, so the
-> live production URL still serves old code; and **(2) a feature behind an OFF flag** -
-> code live at 100% traffic but the switch off. Form (1) is the one that quietly bites:
-> the deploy reads green on the revision's tag URL while nothing changed on the live URL.
-> Neither is a finished quick build: you MUST flip traffic to 100% and smoke the live
-> URL (form 1) AND ship any flag you introduced ON (form 2).
-> A feature flag or kill-switch is welcome (it is how you roll back in one env-only
-> step), but it must ship ENABLED: its default is on, or you set it on as part of THIS
-> deploy, and Phase 8 verifies the behaviour live with the flag on. Shipping "dark" (the
-> flag off, a flip owed to someone later) is NOT a valid dev-quick-build end state - dark
-> code sits un-flipped and the feature never actually lands. The ONLY exceptions: the
-> user explicitly asks for a dark / staged rollout, or a mandatory gate genuinely blocks
-> enabling it live this session (e.g. a live dependency only a shadow pass can confirm) -
-> and then you SAY so, record why, and hand the user the single flip that is left.
-> Absent that, a flag you introduced is enabled before you call the build done.
+> **Live, not dark.** A shipped change serves real users: the revision is flipped to 100% and the live URL
+> smoked, and any flag the build introduced ships ON (a flag is the rollback lever, not a reason the feature
+> never lands). A 0%-traffic revision or an OFF flag is not a finished build unless the owner asked for a staged
+> rollout or a gate genuinely blocks enabling it; then say so, record why, and hand over the one flip left.
 
 ## Reference files (read the file when its row applies)
 
@@ -65,7 +45,7 @@ This file holds the scope gate, the eight phases, the deploy stop list (Phase 7)
 | The ask exists to cut cost (money, tokens or spend) | `references/cost-saving-build.md`, before Phase 3 |
 | Phase 3: the change is text only or small and you want ONE combined review instead of the plan review plus the Phase 6 panel | `references/phase-3-one-pass-review.md`, before you choose it |
 | Phase 3: the build introduces a NEW name that cannot be renamed in place, or a NEW cloud resource with a location | `references/phase-3-names-and-locations.md`, before Phase 4 |
-| Phase 5, before the full suite: the change altered what a generated docs or fact artifact describes, or a rule or default changed; or a gate fails or times out for a reason outside your diff, or you run a mutation pass | `references/phase-5-gate-notes.md` |
+| Phase 5, before the first test or gate command (Phase 4 red run included: resolve the toolchain), before the full suite when the change altered what a generated docs or fact artifact describes or a rule/default changed, when a gate fails or times out for a reason outside your diff, or before a mutation pass | `references/phase-5-gate-notes.md` |
 | Phase 6: you launch any review or investigation agent (with the Agent tool in the usual case) | `references/phase-6-agent-panel.md`, before you launch any agent |
 | Phase 6: the diff includes an ops script that changes live host state | `references/phase-6-live-host-harness.md` |
 | Phase 7, before the deploy when another build may be shipping the same project, or when two builds race one project or a push to main is rejected | `references/deploy-contention.md` |
@@ -101,13 +81,22 @@ the human - the user's "go" approves the action, including a money action or a c
 not add a second confirmation word. An UNKNOWN answer is a warning to show, not a reason to refuse.
 Fail-closed defaults built into ops tools block normal work and have to be loosened later.
 
+**Red lane.** A trust or authz decision (who may do what, a tier gate, a permission), a migration, a secret
+change, a data write or delete, money, or an external send that the go table did not list is red lane:
+stop and show it as one row in a new go table (`go-request`), never settle it inside the plan. A listed
+red-lane row older than 60 minutes needs a fresh go. Any other product or design choice is yours: take the
+simplest option that meets the ask, record it as a decision, and keep going.
+
 ## Phase 0 - Worktree + context
 
 - Work in an isolated worktree. If your setup has a context-switch skill that
   creates the worktree, pushes the branch, and binds the session (via
   EnterWorktree), use it; otherwise create the worktree yourself. Either way:
   verify `git rev-parse --show-toplevel` IS the worktree path before any edit,
-  and address every file by the worktree path for the rest of the session.
+  and address every file by the worktree path for the rest of the session. A session already bound to a
+  worktree of the build's own repo cannot make a second one when a worktree guard is active: run
+  `git fetch origin main`, commit any open work, then `git switch -c wt/<slug> --no-track origin/main`
+  and `git push -u origin wt/<slug>`.
 - Confirm today's date from the environment (`currentDate` or `date`) NOW - the
   runbook filename and every doc header depend on it. Never infer the date.
 
@@ -122,7 +111,7 @@ the worktree) with a `**Date:** YYYY-MM-DD` header and these sections:
 ## Ask (verbatim)
 ## Decisions          <- semantics you chose + why (data-model grounding)
 ## Scout findings     <- where the code lives, patterns reused, key facts
-## Build log          <- updated at each phase: tests red -> green, gates, review
+## Build log          <- updated at each phase: tests red -> green, gates, review (track against max 4 rounds, e.g. via review-swarm's review_budget.py if present)
 ## Deploy             <- pointer to the project's deploy-log entry + rollback
 ## Follow-ups
 ```
@@ -147,11 +136,26 @@ retrospectively at the end. Commit it with the feature.
   partial read, plus any such file in the folders this change touches (and their parents). Copy every
   rule that constrains this kind of change (feature flags, staging-first QA, release steps, version
   bumps, review rules) into the runbook Decisions as one "Repo rules that apply" line, and plan the
-  build around them. A rule near the bottom of the file ("new panel features ship behind a preview
-  flag") is exactly the one a partial read misses, and a review bot can then block the merge after CI
-  is green, which costs a rebuild and a second release.
+  build around them. Paste that line into every review prompt (the Phase 3 plan review and the Phase 6
+  agents) as `RULES THE CHANGE MUST MEET`. Reviewers do not read the repo's `AGENTS.md` on their own.
 - Verify data-source assumptions in the backend code, not from memory (e.g.
   "does this endpoint return suspended users?" - grep the integration).
+- Trace how a user reaches the page before you build on it. Open the URL they use and follow each
+  redirect (a section index that sends users to its first nav page, a router fallback, a feature flag).
+  Put the change where that path lands, and prove it through the real redirect, not only by rendering
+  the component in a test.
+- When the ask is a defect handed over from an earlier review or brief (a `file:line` from another
+  session), prove the code runs in production before you scope a fix: find its production caller (not
+  only an export or a test) and read one live record it produced. A defect in code with no caller has
+  no live effect; report it as drift and ask before you build.
+- Check that nobody else has built it, before Phase 3: run `git fetch origin main`, then
+  `git log origin/main --since=<ask date> -- <paths you will touch>`, then
+  `gh pr list --state open --search "<keywords from the ask>"` (a search reads PR text, not the
+  files a PR changes, so search by what the ask does, not by path). If the change has already landed or
+  is in an open PR, stop and tell the owner. Run the `git log` again before the review of the diff
+  (Phase 6, or the one-pass review after Phase 5) and after any pause over an hour (a usage-limit stop,
+  a restart). When the change points a skill at a file in another repo, run the same `git log` there
+  for that file: a move or delete merged after the ask leaves a stale pointer.
 
 ## Phase 3 - Quick review of the plan (before any code)
 
@@ -172,7 +176,7 @@ the same miss caught in the Phase 6 diff review costs a rebuild.
   effort can take 6-14 minutes a pass, and plan reviews that run to 15-50 minutes in total
   defeat the point of a fast path. Do not lower the Codex effort to save time; quick mode's
   per-leg cap keeps the whole panel to about 10 minutes.
-- **One pass for a small change.** A text-only or small change (about 100 lines or fewer) that touches no authz, migration, secrets, or production or customer data write may run ONE combined review after Phase 5 instead of this plan review plus the Phase 6 panel. Read `references/phase-3-one-pass-review.md` now, before you choose it: it holds the command, the questions to give it, and the case where one pass is NOT allowed (code that hides or checks sensitive data).
+- **One pass for a small change.** A text-only or small change (about 100 lines or fewer) that touches no authz, migration, secrets, or production or customer data write, and any read-only tool or one-use script (the `review-swarm` light tier, which wins over that exclusion), may run ONE combined review after Phase 5 instead of this plan review plus the Phase 6 panel. Read `references/phase-3-one-pass-review.md` now, before you choose it: it holds the command, the questions to give it, and the case where one pass is NOT allowed (code that hides or checks sensitive data).
 - **Time budget.** Each model gets 10 minutes. A model that has not returned is
   `unavailable`: no retry, proceed without it. Record each review's wall-clock time in
   the runbook Build log; the target is 15 minutes or less of review for the whole build.
@@ -181,23 +185,32 @@ the same miss caught in the Phase 6 diff review costs a rebuild.
   `simplify` items that remove something outside the ask, and update
   the Decisions / Scout findings sections. List advisory items in one line in Follow-ups.
   Do NOT re-run the review unless a fix changed the approach; then re-run the same
-  review once. A reviewer ENHANCEMENT (a nice-to-have feature,
+  review once. A fix that adds or changes an operator step, a command, a send, restart,
+  or delete instruction, or a recovery path changes the approach, even when it reads like
+  wording; a fix that only rewords a step does not. This re-run counts against the
+  15-minute review target; record it in the Build log. A reviewer ENHANCEMENT (a nice-to-have feature,
   a bigger refactor, a speculative abstraction, hardening beyond the ask) does NOT
   go into the plan - log it in the runbook Follow-ups. If an enhancement would add
   new surface area beyond the ask, surface it to the user as a scope decision;
   never self-adopt it. Record the review result (models run, what changed) in the
-  runbook's Build log section.
+  runbook's Build log section. Name each model by its leg (Codex, Gemini, GLM, Fable),
+  never by its model ID: the runbook is committed to the repo, and model IDs stay in
+  `references/models.md` / your session. Before pushing, scan committed runbooks and
+  commit messages for leaked model IDs.
 - This is a gate, not a formality. If a reviewer surfaces that the ask needs a
   migration, an authz/tier-gate change, or a multi-subsystem reach, the
   scope gate has tripped - STOP and route to `dev-writing-plans` / `dev-brainstorming`
-  (the Phase 7 stop-list applies here too). If a genuine product / design / trust
-  decision surfaces, escalate to the user rather than settling it inside the plan.
-- **Naming and cloud location checks (immutable names only; escalate only on a miss).** When this build introduces a NEW name that cannot be renamed in place (a deployed service, service account, storage bucket, secret, data-warehouse dataset or table, database, table or column) or a NEW cloud resource with a region or location, read `references/phase-3-names-and-locations.md` now, before Phase 4. A name or location that does not conform is a STOP: escalate it in chat before Phase 4. A conforming one proceeds silently, with no pause.
+  (the Phase 7 stop-list applies here too). A trust or authz decision is red lane (above);
+  any other design choice is yours to make and record.
+- **Names and cloud location checks (immutable names only).** The go table already carries
+  every new immutable name and cloud location. One that is not on it, or does not conform,
+  is a new go row before Phase 4: read `references/phase-3-names-and-locations.md` now,
+  before Phase 4. A conforming one proceeds.
 - **Scope check before code.** Always write one line in the runbook Decisions: "Asked:
   X. Planned: Y." If the review made the plan bigger - a new flag, mode, guard, confirmation step, script, or dependency the
-  ask did not name - STOP and show the user one line: "You asked for X. The plan now
-  also adds Y." Build only what they approve. Any approval request names the size
-  ("go = build <N> changes: ..."), so one word never approves hidden scope.
+  ask did not name - STOP and show the user one line ("You asked for X. The plan now
+  also adds Y.") as a new go row naming the size ("go = build <N> changes: ..."), and build
+  only what they approve.
 - This stays the FAST PATH - it is NOT the plan-driven / `dev-auto-build` loop. You do
   NOT stop to write a formal plan, and you do NOT hand the runbook to an
   autonomous cycle-until-clean loop. It is a single sanity pass over the
@@ -213,7 +226,7 @@ discipline, inlined here (no external sub-skill needed):
 
 1. **Red** - write the test(s) for the new behaviour against the real data
    shape. Mirror the existing test file's mocking and helper patterns rather
-   than importing new tooling. Run them and confirm they fail FOR THE RIGHT
+   than importing new tooling. Resolve the toolchain first (`references/phase-5-gate-notes.md`). Run them and confirm they fail FOR THE RIGHT
    REASON (the behaviour is genuinely missing), not from a typo or a bad import.
 2. **Green** - implement the minimum that makes them pass. Do not gold-plate.
 3. **Refactor** - clean up with the tests green as the safety net.
@@ -223,7 +236,33 @@ redesign the fixture so each behaviour produces a distinct observable result - a
 test that passes for the wrong reason is worse than no test. And exercise any
 write path the default run does not (a dry-run/apply split, a path behind an
 `if apply:` guard): add a test that runs the REAL path against the REAL payload
-shape, or it can ship broken while the suite stays green.
+shape, or it can ship broken while the suite stays green. For a tool that reads
+a live API, take that shape from a live read-only dry run, not from the code's
+assumption. When the change adds raw SQL whose correctness depends on concurrency
+(an upsert or conditional UPDATE that must give one winner, such as
+`INSERT ... ON CONFLICT ... DO UPDATE ... WHERE ... RETURNING`), SQLite unit tests
+do not prove it: before review, run the statements against a real Postgres with
+concurrent calls (one connection per call) and count the winners (an embedded server
+in a throwaway venv outside the repo works if no Docker/server is available).
+
+**A first write to an external API needs one real write before you build on it.**
+A discovery document, a CORS preflight, or a 403 from a token with the wrong scope
+proves only that the endpoint exists. Make one authorised write on a target you own
+(your own record, a scratch resource) and see a 2xx, or mark the runbook "write
+unproven" and make the first staging press a release gate. A fake must return the
+error shapes you measured, not accept what the code sends.
+When the missing piece is an owner step (a console enable, a vendor agreement, an
+access grant), build and review in parallel, and gate the merge on one live proof of
+that step (the real call returns 2xx).
+
+**A new required flag or refusal in an existing script breaks its callers.** When the change makes an
+existing script or command refuse unless it gets a new argument, find every test that runs it across
+the repo (`git grep -l <module or script name> -- '*test*' '*spec*'`), not only the files you touched,
+and run those files before review, so a split or timed-out Phase 5 run cannot hide them. Then find
+every documented copy of the command (skills, runbooks, printed next-step text in other scripts) and
+update it in the same PR. When that copy lives in another repo, record its PR in the Build log as owed
+this run (not a Follow-up): open it once Phase 6 passes and merge it right after the code merges, or
+the sibling copy refuses in between.
 
 ## Phase 5 - Local gates
 
@@ -240,13 +279,15 @@ that run many full test suites inline can reach very large contexts on the top m
 A full gate run that can take close to 10 minutes does not fit one foreground shell call (the usual
 cap is 10 minutes). Tell the subagent to run its parts (for example each suite of a multi-suite
 runner) in separate calls, so each returns its own digest. A gate run that timed out is not a pass:
-run the parts that did not finish before review.
+run the parts that did not finish before review. If a single part still exceeds ~10 minutes for a subagent, run the parts from the main session as background shell calls with a long timeout and read each part's summary lines when it finishes.
 
-**Gate-run problems and old values.** Before the full suite, when the change altered what a generated docs or fact artifact describes (regenerate it first) or removes or flips a rule or default, and when a gate fails or times out for a reason outside your diff (Node 25 or later, a loaded shared machine), or before you run a mutation pass, read `references/phase-5-gate-notes.md` now, before you debug or review.
+**Gate-run problems and old values.** Before the first test or gate command (Phase 4 included: resolve the toolchain), before the full suite when the change altered what a generated docs or fact artifact describes (regenerate it first) or removes or flips a rule or default, when a gate fails or times out for a reason outside your diff (Node 25 or later, a loaded shared machine), or before you run a mutation pass, read `references/phase-5-gate-notes.md` now, before you debug or review.
 
 **Do not edit the tree while the gates run.** An edit made during a full gate run (or while a
 background watcher reads the tree) gives a false red or a false green. Run the gates again on the
-final head with no edits during the run, and record that run.
+final head with no edits during the run, and record that run. A background full-suite run covers
+only the commit it started on: after a later fix commit, stop it, start it again on the final head,
+and record the SHA next to the result.
 
 ## Phase 6 - Adversarial review (scale to the diff)
 
@@ -265,14 +306,19 @@ When the ask makes a component load by name or from one source (a plugin called 
 launcher, one config source), also add: "Capture the real output it hands on in a test run (a
 spawn prompt, a generated config, a command line). Does it still hold a filesystem path to code?"
 A path that names the right version today still ties the trigger to one machine.
+When the diff is a check that guards an action (a scan before a push, a gate before a send or a
+merge), also add: "Does the check read the same thing the action does? Name what the action carries
+that the check never reads." (For example, a secret added then removed, a merge-only secret, or a
+deleted `.env` can all read clean until the full head/history is checked.)
 Send only critical or high findings to ONE skeptic agent each; a
 refuted one is dropped. Each agent gets 10 minutes; one that has not returned is dropped,
 with no retry. Adopt only MUST-FIX defects and `simplify` items outside the ask; list
 the rest in one line in Follow-ups. No re-review round: verify each fix with the Phase 5
 gates, and re-run one correctness agent on the fix diff only when a fix changed the
-approach, or changed a guard that decides whether an action runs or a log is kept (a refusal
+approach (as Phase 3 defines it: a new or changed operator step, command, send, restart,
+or delete instruction, or recovery path), or changed a guard that decides whether an action runs or a log is kept (a refusal
 check, a fail-closed probe, file-open or permission logic). Such fixes break in new ways: a fix to a guard
-often introduces the next round's blocker. The extra-rounds cap below still applies. **A fix to a guard or a failure
+often introduces the next round's blocker. The review budget below still applies. **A fix to a guard or a failure
 path needs a test that fails first.** Drive the failing input the finding names (a failed
 command, a corrupt file, a bad argument), watch the test fail on the unfixed code, then fix it
 and check that a mutation of the fix fails the test. A reviewer's "clean" on the fix diff, and
@@ -283,11 +329,12 @@ Follow-ups, NOT built - and if it would add new surface area beyond the ask,
 surfaced to the user as a scope decision, never folded into a "fix". The diff
 should stay the smallest correct change; a review is not a licence to grow it.
 
-**Extra rounds are capped.** If you, or the brief that dispatched you, run more review rounds than this
-one pass (for example repeated adversarial Codex passes on a money path), cap them at 3 and converge by
-class: see `dev-auto-build` Phase 3, "Converge by class, not by finding".
-Test-only follow-up commits do not require rebuilding an already-built image
-(tests do not ship in the artifact) - record both shas.
+**Review budget: 4 rounds, plan review to merge** (a brief that dispatched you does not raise it;
+when `review-swarm`'s `review_budget.py` is present, launch scripts count each round and stop past
+the budget, and a panel run with the Agent tool is counted with `review_budget.py add` first).
+For repeated rounds on a sensitive path, converge by class: see `dev-auto-build` Phase 3, "Converge
+by class, not by finding". Test-only follow-up commits do not require rebuilding an already-built
+image (tests do not ship in the artifact) - record both shas.
 
 **Review agents mutate the tree they run in.** Test-adequacy refuters
 answer "would this test still pass if the guard were deleted?" by actually deleting
@@ -307,14 +354,17 @@ Never run Phase 5/7 gates while a panel is still running.
 
 **Autonomous on green - do NOT pause for a human go-ahead.** When every gate in
 this skill passes (full test suite green, local build green, adversarial review
-with no must-fix defect left, and every `dev-deploy-safely` gate green),
-proceed straight to deploy and merge to production. Do not stop to ask the user for
-approval. The gates ARE the pass/fail criteria this autonomy runs on, so any
-"autonomous pipeline needs measurable pass/fail criteria" requirement is satisfied by
-running them, not by a human sign-off. This is a deliberate, standing override
-of a "confirm before deploy" default, scoped to the dev-quick-build flow only. (Some
-projects deploy prod on merge via CI - there "deploy to production" = merge the
-branch to `main` and the pipeline ships prod on that merge.)
+with no must-fix defect left, and every `dev-deploy-safely` gate green) and the go
+table's deploy line allows it (or this direct request invoked Quick Build), proceed
+straight to deploy and merge to production without pausing for a second approval.
+The gates ARE the pass/fail criteria this autonomy runs on. (Some projects deploy
+prod on merge via CI - there "deploy to production" = merge the branch to `main`.)
+
+**A tool that sends customer messages or writes customer data and ships with no deploy leg (an ops
+script merged to main) runs its live read-only path (a draft, a dry run against real data) BEFORE
+the PR merge gate or push to main starts, not only in Phase 8 after the merge.** A defect it finds
+is a failed gate: loop back through Phase 4; a path that cannot run this session is a gate that cannot
+run (stop list).
 
 Invoke the `dev-deploy-safely` skill (or the project's own deploy skill where one exists) and run EVERY gate it names - origin
 safety, main sync (behind=0), local-main publication, wip-free range. Then the
@@ -359,29 +409,17 @@ For a Cloud Functions gen2 function (a source-only deploy, no image digest), run
 `dev-deploy-safely` section "Cloud Functions gen2 (source-only deploys)" in place of the Cloud Run
 recipe above.
 
-Green means go, autonomously. Stop and surface to the user ONLY in these cases -
-they are the whole exception list, and none of them is "wait for approval on a
-clean build":
+Green means go. Stop and surface to the user only in these cases:
 
-- **A mandatory gate fails or cannot run** this session: red tests, a failed
-  build, an ancestor/Served-Image-Integrity mismatch, a confirmed correctness or
-  security finding you cannot cleanly fix, or no way to run a required gate.
-  Then do NOT deploy - stage everything, record why in the runbook, and hand off.
-- **The scope gate trips mid-build**: scouting reveals a migration, an authz/
-  tier-gate change, or a multi-subsystem reach. Stop and route to
-  `dev-writing-plans` / `dev-brainstorming` - a quick build must not silently become a
-  train.
-- **A cost-saving build misses its code budget or its pass mark** (Scope gate, "A
-  cost-saving build states its payoff and a code budget"). Do not start another
-  round: park it and ask the user for a go and a new budget.
-- **A genuine product, design, or trust decision surfaces** (e.g. a reviewer
-  flags a trust-model choice). Escalate it rather than deciding unilaterally -
-  that is a decision, not a gate.
-- **A fix or finding would add new surface area beyond the ask** - a new feature,
-  endpoint, flag, config setting, dependency, or abstraction. Surface it as a scope
-  decision; do not fold new scope into a "fix". (The good pattern: a reviewer's
-  larger suggestion is named as separate scope and routed to the user, not
-  self-adopted mid-build.)
+- **A mandatory gate fails or cannot run** this session (red tests, a failed build, an ancestor or
+  Served-Image-Integrity mismatch, a confirmed correctness or security finding you cannot cleanly fix,
+  or no way to run a required gate). Do not deploy: stage everything, record why in the runbook, and hand off.
+- **The scope gate trips mid-build** (a migration, an authz or tier-gate change, several subsystems):
+  route to `dev-writing-plans` / `dev-brainstorming`.
+- **A cost-saving build misses its code budget or pass mark:** park it and ask for a go and a new budget.
+- **A trust or authz decision surfaces** (red lane, above) or a fix would add surface beyond the ask
+  (a feature, endpoint, flag, setting, dependency, or abstraction): show it as a new go row; never fold
+  new scope into a "fix".
 
 Browser verification (Phase 8) still runs, but its absence does not block the
 deploy: deploy on green, then verify. A session without a local browser tool (a cloud
@@ -423,12 +461,18 @@ Read `references/deploy-contention.md` now, before Phase 7, when another build m
 
 **Output style.** Write the final summary in the reader's active output style. If none is set, default to: lead with the answer, short sentences, plain words, no idiom.
 
-Final summary leads with what shipped and where, the verified evidence, the
-rollback pointer, and anything owed. Close out via `session-wrap` (squashing your
-wip commits into one clean commit, e.g. `git reset --soft <base> && git commit`) as
-usual; the worktree merge to main already happened as part of Phase 7.
+Final summary leads with what shipped and where, the verified evidence, anything owed (each item goes
+on the done wrap's Follow-ups list, `session-wrap`), and one line `Asked: X. Built: Y. Review rounds: k of N.`
+The merge to main already happened in Phase 7. The rollback pointer stays in the deploy record; name it
+in the summary only when a deploy or check failed, the step cannot be undone (data, migrations, deletes,
+money), or the user asks.
+
+**End with the wrap offer** in the same message: when nothing is owed, nothing waits on another person
+and the user has signalled no more work, close with `Reply "go" to wrap the session, or tell me what to change.`
+Start `session-wrap` in done mode on the go. Otherwise name what is owed and stop.
 
 **Parking a build that stopped before it was safe.** Do not leave it as loose worktree edits. Commit
 with a message that starts `WIP DO NOT RUN: <why, open defect count>`, set the runbook Status line to
 `PAUSED <date>: <reason>; resume when <trigger>`, push the branch, and end with a three-line report
-(branch, sha, state), so a later session does not run or merge it by mistake.
+(branch, sha, state), so a later session does not run or merge it by mistake. Above those lines, tell
+the owner in plain words what the build fixes, who it helps, and why it stopped, before any size or SHA.

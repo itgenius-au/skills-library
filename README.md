@@ -80,6 +80,8 @@ Keep the repo, the machine, and the session clean.
 | `claude-vm-ops` | Operate a Claude Code VM safely: diagnose slowness, a lost or expiring sign-in, a full disk, or servers on an old version. Changes nothing without your approval. |
 | `plugin-fresh-install-test` | Test what a brand-new machine actually gets from a Claude Code plugin (skills, SessionStart context, guards), graded from events, not the model's self-report. |
 | `session-vault-setup` | Opt-in, least-privilege session logging from Claude Code (plus optional Codex and Antigravity sync) to your own Google BigQuery dataset, with secret redaction and daily backfill. |
+| `session-vault-search` | Read-only recall of past sessions and decisions from your BigQuery Session Vault (pairs with `session-vault-setup`). |
+| `claude-session-rename` | Safely rename a Claude Code session and repair sessions disconnected after a UI rename. |
 
 ### Writing and daily
 
@@ -89,6 +91,7 @@ Keep the repo, the machine, and the session clean.
 | `copy-humanizer` | Strip AI fingerprints from copy, blog posts, and email so it reads like a person wrote it. |
 | `document-pdf` | Make a checked PDF from one Markdown source (reports, letters, agreements, evidence bundles), with a verify gate before you send anything. |
 | `morning-brief` | Build a daily brief HUD from your own sources. |
+| `go-request` | Shape an approval ask for sensitive actions (send, money, delete, authz) so one reply (`go`) answers it cleanly. |
 
 ### Team tools
 
@@ -99,6 +102,7 @@ Write to the tools your team works in, with checks before each write.
 | `google-chat-update` | Post, reply, react, search and read Google Chat threads as a bot or as yourself, with a dry run, a duplicate-post check, and real mentions. |
 | `asana-update` | Write to Asana through checked scripts: comments (with an author line and real mentions), edits, attachments, task create with a duplicate check, field updates, completion, and time entries. |
 | `gws-drive-public-link-audit` | Find Google Drive files shared with anyone who has the link or with a whole domain, flag sensitive-looking names, then remove direct links on the owner's go, with a dry run and an undo log. Finding is read-only and never opens file content. |
+| `docs-tabs` | Create a multi-tab Google Doc or add real navigable tabs to an existing Doc via the Google Docs API. |
 
 ### Guides
 
@@ -123,7 +127,8 @@ You only need the tools for the skills you use.
   whatever subset of those tools you have. It degrades if a leg is missing.
 - **`document-pdf`**: Python 3 plus WeasyPrint, or a headless Chrome or Chromium,
   to build. A Markdown converter: `pandoc`, or the `markdown` Python package. The
-  verify gate needs poppler (`pdfinfo`, `pdftotext`, `pdftoppm`).
+  verify gate needs poppler (`pdfinfo`, `pdftotext`, `pdftoppm`). Optional scanned-PDF
+  shrinking (`shrink_scanned_pdf.py`) also uses `pillow` and `img2pdf`.
 - **`repo-cleanup`** archive mode: the `gh` and `gcloud` CLIs and a private
   cloud-storage bucket. The rest of the skill needs only git. The stale-work
   inventory uses `gh` and `jq` for open-PR data and degrades to branches only
@@ -135,9 +140,11 @@ You only need the tools for the skills you use.
 - **`session-recovery`**: Python 3 and the `claude` CLI, on the machine that runs the sessions.
 - **`claude-vm-ops`**: a systemd-based Linux VM, laid out as in the VM guide. SSH access, with
   passwordless `sudo` for the admin user, plus Python 3 and `jq` on the VM. The update path also
-  uses `npm` and the `claude` CLI. Its tests use `pytest`.
-- **`dev-deploy-safely`** gate scripts (`gate-merge.sh`, `pr-checks-green.sh`): the `gh` CLI and
-  Python 3.
+  uses `npm` and the `claude` CLI; `jobs_unpushed.py` and `worktrees_sweep.py` use `git` and `gh`.
+  Its tests use `pytest`.
+- **`dev-quick-build`** optional GCE harness runner (`harness-vm.sh`): the `gcloud` CLI.
+- **`dev-deploy-safely`** gate scripts (`gate-merge.sh`, `pr-checks-green.sh`, `codex-pr-review-wait.sh`):
+  the `gh` CLI, `jq`, and Python 3 (plus optional `crane` CLI for unlabelled container image checks).
 - **`review-swarm`** private-repo export (`redacted_export.py`): Python 3.12 or later.
 - **`google-chat-update`**: Python 3 with `google-auth`, the `gcloud` CLI, and service account
   keys stored in Google Secret Manager. Bot posts need a Google Chat app service account.
@@ -158,6 +165,11 @@ You only need the tools for the skills you use.
   `gcloud` and `bq` CLIs, `jq`, and Python 3 (3.10+ recommended for `gcloud`). Set it up in
   `~/.claude/session-vault-setup.config.json` (see the skill's `templates/` folder). Its tests
   use `pytest`.
+- **`session-vault-search`**: `session-vault-setup` configured (`~/.claude/session-vault-setup.config.json`),
+  `gcloud`, `bq`, and Python 3 (`pytest` for tests).
+- **`claude-session-rename`, `go-request`**: Python 3 (standard library only; `pytest` for tests).
+- **`docs-tabs`**: Python 3 (standard library only; `pytest` for tests) and a Google Docs API client
+  (examples use the `gws` CLI).
 - **Build and deploy skills**: adapt the deploy examples (containers, static,
   file hosts) to your own stack. They call the review skills above for their
   review gates.

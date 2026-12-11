@@ -264,7 +264,7 @@ def test_find_zero_spaces_warns(monkeypatch, capsys):
     chat_post.cmd_find(_find_args())
     out = capsys.readouterr().out
     assert "FOUND 0 space(s)" in out and "of 0 listed" in out
-    assert "WARNING: 0 spaces listed. Check the admin DWD config" in out
+    assert "WARNING: 0 spaces listed. Check the read identity's config (admin DWD" in out
 
 
 @pytest.mark.parametrize("flag", ["days", "per", "top"])

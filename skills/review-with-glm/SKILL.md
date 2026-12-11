@@ -102,6 +102,8 @@ Best paired with the other legs for multi-model coverage (see Multi-Model), or r
 
 z.ai calls require an active **GLM Coding Plan** or pay-as-you-go balance. Without it every call returns `HTTP 429 - code 1113 - "Insufficient balance or no resource package"`. Fix at [z.ai/subscribe](https://z.ai/subscribe) (Coding Plan Lite is the cheap entry tier). The Coding Plan bills through the `coding` endpoint (the default above).
 
+A used-up plan quota is a different error: `HTTP 429 - code 1310 - "Weekly/Monthly Limit Exhausted. Your limit will reset at <time>"`. It is not a transient rate limit, so a retry fails the same way until that time. Mark the GLM leg `unavailable until <reset time>` and continue without it.
+
 ### Key storage
 
 Export your z.ai key as `ZAI_API_KEY` (from your shell profile or your own secret manager) before calling the wrapper. To rotate, replace the value in your secret manager. Never use someone else's key - mint your own.
@@ -310,6 +312,7 @@ Remember the asymmetry: Codex and Gemini explore the repo themselves; **GLM only
 ## Edge Cases
 
 - **Insufficient balance (code 1113)**: no Coding Plan / no balance. Fund at z.ai/subscribe - NOT a code finding.
+- **Used-up plan quota (code 1308 / 1310)**: `HTTP 429` with `"Limit Exhausted"` / `"Usage limit reached"` is not a transient rate limit. Do not retry in a loop; mark the leg unavailable until the stated reset time.
 - **Auth error (401/403)**: bad/rotated key. Re-export a current `ZAI_API_KEY`.
 - **Truncated response (`::GLM-TRUNCATED::`)**: hit `max_tokens` mid-answer - raise `--max-tokens` (96000) and re-run the same prompt once.
 - **Empty / unparseable content**: 200 but no usable content / unexpected shape - dump the raw body and inspect.

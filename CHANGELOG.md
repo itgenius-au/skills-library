@@ -3,6 +3,29 @@
 This project uses semantic versions. A new or renamed skill is a minor bump. A fix or a docs
 change is a patch.
 
+## 1.7.0 - 2026-12-10
+
+- Refreshed 26 public skills and `docs/build-and-ship-playbook.md` to current versions:
+  - Review family: `review-swarm` (added `quick_swarm.py`, `review_budget.py`, `new-run-dir.sh`),
+    `review-with-claude` (`recover_report.py`, docs-vs-code loop), `review-with-codex`,
+    `review-with-gemini` (fast-model default, `--deep` flag), `review-with-glm`, `review-debate`.
+  - Dev process: `dev-brainstorming` (`go-table.md`), `dev-writing-plans` (`plan_growth_check.py`),
+    `dev-quick-build` (optional `harness-vm.sh`), `dev-auto-build`, `dev-qa-verify`, `dev-debugging`,
+    `dev-deploy-safely` (`codex-pr-review-wait.sh`, `first-deploy-cloud-run.md`,
+    `github-deploy-gate-standard.md`), and `docs/build-and-ship-playbook.md`.
+  - Session, VM & repo hygiene: `claude-vm-ops`, `session-wrap`, `session-recovery` (added
+    `session_pin.py` and `~/.claude/session-recovery.config.json`), `session-dsp`,
+    `session-status-sweep`, `repo-cleanup`, `repo-context-cleanup`, `plugin-fresh-install-test`,
+    `machine-move`.
+  - Team tools & writing: `asana-update`, `google-chat-update`, `document-pdf` (added
+    `shrink_scanned_pdf.py`), `exec-summary`.
+- Added 4 new skills:
+  - `session-vault-search`: read-only recall of past sessions from your BigQuery Session Vault
+    (pairs with `session-vault-setup`, sharing `~/.claude/session-vault-setup.config.json`).
+  - `claude-session-rename`: safely rename Claude Code sessions and repair orphan title stubs.
+  - `docs-tabs`: create multi-tab Google Docs or add tabs to an existing Doc via the Docs API.
+  - `go-request`: shape approval asks for sensitive actions so one reply (`go`) answers cleanly.
+
 ## 1.6.0 - 2026-12-10
 
 - Added `session-vault-setup`: opt-in session logging from Claude Code (plus optional Codex

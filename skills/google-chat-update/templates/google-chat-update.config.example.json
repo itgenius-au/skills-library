@@ -11,9 +11,19 @@
   "_optional": "Keys below are optional. Remove any you do not use.",
   "bot_sa_project": "your_bot_sa_project",
   "admin_sa_project": "your_admin_sa_project",
+  "bot_sa_impersonate": "",
+  "user_oauth_secret": "",
+  "user_oauth_project": "",
+  "operator_user_id": "",
+  "default_read_identity": "",
+  "move_sa_secret": "",
+  "move_sa_project": "",
   "gcloud_account": "your_gcloud_account@example.com",
   "react_emoji": "👀",
   "personal_oauth_secret": "your_personal_oauth_secret",
   "personal_token_source": "your_personal_token_source",
-  "react_token_source": "your_react_token_source"
+  "react_token_source": "your_react_token_source",
+  "agent_user_ids": [],
+  "internal_domains": [],
+  "write_defaults": {}
 }

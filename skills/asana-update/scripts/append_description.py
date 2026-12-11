@@ -17,9 +17,10 @@ import subprocess
 import json
 import sys
 
+import _asana
 from _asana import (
     add_author_line, add_token_args, extract_task_gid, fetch_token, is_empty_body,
-    request, task_url, token_request,
+    read_stdin_text, read_text_file, refuse_email_tags, request, task_url, token_request,
 )
 
 
@@ -39,13 +40,19 @@ def main():
     p.add_argument("--separator", default="<hr>")
     p.add_argument("--dry-run", action="store_true")
     add_token_args(p)
+    _asana.add_approved_arg(p)
     args = p.parse_args()
     token_kwargs = token_request(args)
 
-    new_html = (open(args.html_file).read() if args.html_file
-                else sys.stdin.read()).strip()
+    new_html = (read_text_file(args.html_file) if args.html_file
+                else read_stdin_text()).strip()
     if is_empty_body(new_html):
         sys.exit("refusing to append: the new section is empty")
+
+    try:
+        refuse_email_tags(new_html)
+    except ValueError as exc:
+        sys.exit(f"nothing written: {exc}")
 
     task_gid = extract_task_gid(args.task)
     try:
@@ -71,6 +78,7 @@ def main():
         print(f"\n--- combined html_notes preview ---\n{combined}", file=sys.stderr)
         return
 
+    _asana.write_gate(args)
     request("PUT", f"/tasks/{task_gid}", token, data=payload)
     print(f"Appended to description: {task_url(task_gid)}")
 

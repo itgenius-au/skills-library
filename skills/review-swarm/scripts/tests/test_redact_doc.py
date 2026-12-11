@@ -214,6 +214,48 @@ def test_check_clean_outputs_exit_0_with_positive_control(tmp_path):
     assert "values=14" in control and "found_in_original=14" in control
 
 
+def test_extra_in_the_file_name_is_redacted_in_the_copy_name(tmp_path):
+    # Review packets print file paths, so a value in the name must not reach the legs.
+    doc = write_doc(tmp_path, f"registry {REGISTRY}\n", name=f"{REGISTRY}-tax.md")
+    out = tmp_path / "subject"
+    result = run(str(doc), "--out", str(out), "--extra", REGISTRY)
+    assert result.returncode == 0, result.stderr
+    assert [p.name for p in out.iterdir()] == ["[extra-1]-tax.md"]
+    assert (out / "[extra-1]-tax.md").read_text(encoding="utf-8") == "registry [extra-1]\n"
+    assert REGISTRY not in result.stdout  # the printed copy path carries the placeholder, not the value
+
+
+def test_file_name_without_a_value_is_kept(tmp_path):
+    doc = write_doc(tmp_path, f"registry {REGISTRY}\n", name=f"{SLUG}.md")
+    out = tmp_path / "subject"
+    result = run(str(doc), "--out", str(out), "--extra", REGISTRY)
+    assert result.returncode == 0, result.stderr
+    assert [p.name for p in out.iterdir()] == [f"{SLUG}.md"]
+
+
+def test_check_finds_a_raw_value_in_a_file_name(tmp_path):
+    doc = write_doc(tmp_path, f"registry {REGISTRY}\n")
+    legs = tmp_path / "legs"
+    legs.mkdir()
+    (legs / f"{REGISTRY}-notes.txt").write_text("looks fine\n", encoding="utf-8")
+    result = run(str(doc), "--check", str(legs), "--extra", REGISTRY)
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "[extra-1]" in result.stdout and "hits=1" in result.stdout, result.stdout
+    assert REGISTRY not in result.stdout and REGISTRY not in result.stderr  # the HIT line names it by placeholder
+
+
+def test_check_masks_a_value_glued_to_other_characters_in_a_file_name(tmp_path):
+    # The NIE pattern has word boundaries, so it would not mask "reportX0000000T.md"; the literal needle must.
+    doc = write_doc(tmp_path, f"owner {NIE}\n")
+    legs = tmp_path / "legs"
+    legs.mkdir()
+    (legs / f"report{NIE}.md").write_text("looks fine\n", encoding="utf-8")
+    result = run(str(doc), "--check", str(legs))
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "[NIE]" in result.stdout and "hits=1" in result.stdout, result.stdout
+    assert NIE not in result.stdout and NIE not in result.stderr
+
+
 def test_check_finds_an_extra_literal(tmp_path):
     doc = write_doc(tmp_path, f"registry {REGISTRY}\n")
     legs = tmp_path / "legs"
@@ -274,6 +316,8 @@ KEPT_CASES = [
     ("dated slug with capitals", "2026-01-15-API-migration-plan-v2"),
     ("dated 33-character slug", "2026-01-15-API-migration-plan-v22"),
     ("mixed-case 40-character SHA", "0123456789Abcdef0123456789abcdef01234567"),
+    ("decision id", "D-20260115-redact-doc-patterns-format"),
+    ("33-character decision id", "D-20260115-example-decision-id-v1"),
 ]
 
 

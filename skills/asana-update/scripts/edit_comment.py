@@ -31,10 +31,11 @@ import json
 import subprocess
 import sys
 
+import _asana
 from _asana import (
-    add_author_line, add_author_line_text, add_token_args, fetch_token,
-    follow_mentions, is_empty_body, mentioned_user_gids, request, shape_problems,
-    task_url, token_request, wrap_body,
+    WORKSPACE, add_author_line, add_author_line_text, add_token_args, fetch_token,
+    follow_mentions, is_empty_body, mentioned_user_gids, read_stdin_text, read_text_file,
+    request, resolve_mentions_in_body, shape_problems, task_url, token_request, wrap_body,
 )
 
 STORY_FIELDS = "resource_subtype,type,created_by.gid,created_by.name,target.gid,target.name,text,html_text"
@@ -56,6 +57,7 @@ def main(argv=None):
     p.add_argument("--skip-shape-check", action="store_true",
                    help="Write a body the shape check refuses. Only when the user asks.")
     add_token_args(p)
+    _asana.add_approved_arg(p)
     args = p.parse_args(argv)
     token_kwargs = token_request(args)
     story_gid = args.story.strip()
@@ -63,35 +65,51 @@ def main(argv=None):
         sys.exit(f"refusing to edit: {args.story!r} is not a story gid")
 
     if args.html_file:
-        html = open(args.html_file).read()
+        html = read_text_file(args.html_file)
     elif args.html_stdin:
-        html = sys.stdin.read()
+        html = read_stdin_text()
     else:
         html = None
     if is_empty_body(html) if html is not None else not args.text.strip():
         sys.exit("refusing to edit: the new body is empty (a comment cannot be blanked)")
 
+    def _token():
+        try:
+            return fetch_token(**token_kwargs)
+        except subprocess.CalledProcessError as exc:
+            sys.exit(f"nothing edited: could not read secret "
+                     f"{token_kwargs.get('secret_name', 'default')!r}: "
+                     f"{(exc.stderr or '').strip() or exc}")
+
+    emails_named = _asana._emails_in(html) if html is not None else []
+    token = None
+    if html is not None:
+        html, token = resolve_mentions_in_body(html, _token, args.dry_run, "edited",
+                                                WORKSPACE, not args.no_follow)
+
     payload = {"data": {}}
     if html is not None:
         try:
-            payload["data"]["html_text"] = wrap_body(html)
+            payload["data"]["html_text"] = wrap_body(html, allow_inline_images=True)
         except ValueError as exc:
             sys.exit(f"refusing to edit: {exc}")
     else:
         payload["data"]["text"] = args.text
     blocking, warnings = shape_problems(html if html is not None else args.text,
-                                        is_html=html is not None)
+                                        is_html=html is not None,
+                                        summary_limit=_asana.WRITE_DEFAULTS["max_summary_chars"])
+    tag_block, tag_warn = _asana.tag_check(
+        emails_named, mentioned_user_gids(payload["data"].get("html_text")),
+        lambda: token or fetch_token(**token_kwargs), WORKSPACE)
+    blocking += tag_block
+    warnings += tag_warn
     for msg in warnings:
         print(f"SHAPE WARNING: {msg}", file=sys.stderr)
+    _asana.write_gate(args)
     if blocking and not args.skip_shape_check and not args.dry_run:
         sys.exit("refusing to edit: " + "; ".join(blocking))
 
-    try:
-        token = fetch_token(**token_kwargs)
-    except subprocess.CalledProcessError as exc:
-        sys.exit(f"nothing edited: could not read secret "
-                 f"{token_kwargs.get('secret_name', 'default')!r}: "
-                 f"{(exc.stderr or '').strip() or exc}")
+    token = token or _token()
 
     story = request("GET", f"/stories/{story_gid}", token,
                     params={"opt_fields": STORY_FIELDS})["data"]

@@ -1,6 +1,6 @@
 # Step 3, UNBOUND path: subagent legs
 
-Placeholders (`<REVIEW_SKILLS>`, `<SCRATCH>`, `<PROJECT_DIR>`, `<snapshot>`, `<RANGE>`) are defined in SKILL.md under "Invocation form".
+Placeholders (`<REVIEW_SKILLS>`, `<SCRATCH>`, `<slug>` = the basename of `<SCRATCH>`, `<PROJECT_DIR>`, `<snapshot>`, `<RANGE>`) are defined in SKILL.md under "Invocation form".
 
 Dispatch **four general-purpose subagents in the same turn** (one message, four Agent calls, each `run_in_background: true`) - label them `codex` / `gemini` / `glm` / `fable`. These are ROLE labels, not subagent-type names; all four are general-purpose agents. Background dispatch is what makes them parallel and non-blocking: a slow or wedged leg does NOT hold up the others or the turn - you are notified as each returns.
 
@@ -14,11 +14,11 @@ Each subagent's only job is to **run its model via the matching review skill and
 
 **Every leg also reports the directory its CLI actually read.** Next to `MODEL:`, the leg states `DIR: <absolute path>`, the directory its CLI ran in (for Gemini, the `--dir` path). Compare it with the snapshot you assigned. A mismatch is a **silent bind failure**: the leg did not lock, but it reviewed the wrong tree. Its findings are valid only if that tree was at the same commit. Flag every mismatch in the synthesis header, check that the tree the leg read was at the checkpoint commit, and run the post-panel check on the build worktree with extra care (that leg had write access to it).
 
-**Mode mapping when dispatching** (the sibling skills implement `code`/`decision`/`plan`/`build`/`codebase`, there is NO `doc` mode): `doc` -> the sibling's `decision` path with the document inlined; `plan` -> `plan`; `code`/`build` -> `code`/`build` **at the exact diff range from Step 1**. Pass that range explicitly in each leg's prompt - do NOT let a leg fall back to the sibling's default `main...HEAD`, or unrelated in-flight work pollutes the "isolated" review.
+**Mode mapping when dispatching** (the sibling skills implement `code`/`decision`/`plan`/`build`/`codebase`, there is NO `doc` mode): `doc` -> the sibling's `decision` path with the document inlined; `plan` -> `plan`; `code`/`build` -> `code`/`build` **at the exact diff range from Step 1**. Pass that range explicitly in each leg's prompt, with "your `<SCRATCH>` is `<literal run folder>`: put every prompt and output file there" - do NOT let a leg fall back to the sibling's default `main...HEAD`, or unrelated in-flight work pollutes the "isolated" review.
 
 - Subagent **codex** -> "Invoke `review-with-codex` on `<subject>` at `<explicit mode + range>`. You are one leg of a review swarm (Codex+Gemini+GLM+Fable). Run Codex and return ONLY CODEX's findings in the structured format below; do not add your own analysis or run the skill's My-Take step. Run your CLI to completion and BLOCK on it. Do NOT launch it in the background and return before it has produced output - a background-and-return is a FAILED leg. Return the findings text now, or state a definite failure; never yield with nothing. <shared prompt>"
 
-- Subagent **gemini** -> same, invoking `review-with-gemini`.
+- Subagent **gemini** -> same, invoking `review-with-gemini` (no `--deep` unless the user asked for it: Step 2 Gemini model rule).
 - Subagent **fable** -> same, invoking `review-with-claude` at the effort from Step 2 (add `--effort xhigh` only when the gate tripped). Fable explores the repo itself with Read, Grep and Glob and has no shell, so it behaves like Codex/Gemini - pass it the repo dir, and in code/build mode pass `--diff-range <RANGE>`, not an inlined diff.
 - Subagent **glm** -> same, invoking `review-with-glm`. GLM cannot explore the repo, so THIS subagent runs `git diff <range>` / reads the files/plan/doc ITSELF and inlines them into GLM's prompt.
 

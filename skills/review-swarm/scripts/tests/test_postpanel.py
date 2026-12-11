@@ -109,6 +109,34 @@ def test_a_new_remote_branch_is_flagged(panel):
     assert "leg-branch" in result.stdout
 
 
+def test_another_sessions_push_still_flags_with_a_hint(panel, tmp_path):
+    other = tmp_path / "other"
+    subprocess.run(["git", "clone", "-q", str(panel["origin"]), str(other)], check=True, env=GIT_ENV)
+    git(other, "checkout", "-q", "-b", "elsewhere", "origin/feature")
+    (other / "g.txt").write_text("other session\n", encoding="utf-8")
+    git(other, "add", "g.txt")
+    git(other, "commit", "-q", "-m", "other session")
+    git(other, "push", "-q", "origin", "elsewhere")
+
+    result = run(panel)
+
+    # A leg could push from its own clone or through the API, so a tip this repo lacks
+    # still flags; the hint only speeds up attribution.
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "REVIEW: remote branches changed since the panel started" in result.stdout
+    assert "HINT: refs/heads/elsewhere: tip not in this repo, likely another session" in result.stdout
+
+
+def test_a_deleted_remote_branch_is_flagged(panel):
+    git(panel["work"], "push", "-q", "origin", "--delete", "feature")
+
+    result = run(panel)
+
+    assert result.returncode == 1
+    assert "REVIEW: remote branches changed since the panel started" in result.stdout
+    assert "HINT:" not in result.stdout
+
+
 def test_a_dirty_build_worktree_is_shown_not_failed(panel):
     (panel["work"] / "mine.txt").write_text("orchestrator work\n", encoding="utf-8")
 
