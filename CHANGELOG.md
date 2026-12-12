@@ -3,6 +3,12 @@
 This project uses semantic versions. A new or renamed skill is a minor bump. A fix or a docs
 change is a patch.
 
+## 1.7.1 - 2026-12-12
+
+- `asana-update`: resolve `--assignee <email>` in the target task's own workspace when alternate
+  credentials (`--token-secret`) or an empty default `workspace_gid` are used, sharing the token
+  and workspace read with `--add-follower`.
+
 ## 1.7.0 - 2026-12-10
 
 - Refreshed 26 public skills and `docs/build-and-ship-playbook.md` to current versions:

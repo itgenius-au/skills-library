@@ -282,3 +282,108 @@ def test_workspace_read_failure_in_dry_run_says_resolved_at_send(monkeypatch, ca
         "--add-follower", "ann@example.com", "--dry-run")
     assert all(c[0] == "GET" for c in fake.calls)
     assert json.loads(capsys.readouterr().out)["add_followers"] == ["ann@example.com (resolved at send)"]
+
+
+def test_assignee_alternate_credentials_resolve_email_in_tasks_workspace(monkeypatch):
+    fake = FakeAsana()
+    run(monkeypatch, fake, "--token-secret", "other-pat", "--token-project", "proj",
+        "--assignee", "ann@example.com")
+    assert workspaces == ["202"]
+    puts = [c for c in fake.writes() if c[0] == "PUT"]
+    assert len(puts) == 1 and puts[0][2]["data"] == {"data": {"assignee": USER}}
+
+
+def test_assignee_default_credentials_do_not_read_the_workspace(monkeypatch):
+    fake = FakeAsana()
+    run(monkeypatch, fake, "--assignee", "ann@example.com")
+    assert [c for c in fake.calls if c[0] == "GET" and c[2].get("params", {}).get("opt_fields") == "workspace.gid"] == []
+    puts = [c for c in fake.writes() if c[0] == "PUT"]
+    assert len(puts) == 1 and puts[0][2]["data"] == {"data": {"assignee": USER}}
+
+
+def test_assignee_workspace_read_failure_refuses_live_with_nothing_written(monkeypatch):
+    class NoWorkspace(FakeAsana):
+        def __call__(self, method, path, token, **kwargs):
+            if method == "GET" and kwargs.get("params", {}).get("opt_fields") == "workspace.gid":
+                raise OSError("down")
+            return super().__call__(method, path, token, **kwargs)
+
+    fake = NoWorkspace()
+    with pytest.raises(SystemExit) as exc:
+        run(monkeypatch, fake, "--token-secret", "other-pat", "--token-project", "proj",
+            "--assignee", "ann@example.com")
+    assert "nothing written" in str(exc.value)
+    assert fake.writes() == []
+
+
+def test_assignee_workspace_read_failure_in_dry_run_says_resolved_at_send(monkeypatch, capsys):
+    class NoWorkspace(FakeAsana):
+        def __call__(self, method, path, token, **kwargs):
+            self.calls.append((method, path, kwargs))
+            raise OSError("down")
+
+    fake = NoWorkspace()
+    run(monkeypatch, fake, "--token-secret", "other-pat", "--token-project", "proj",
+        "--assignee", "ann@example.com", "--dry-run")
+    out = capsys.readouterr().out
+    assert "Assignee: ann@example.com -> (resolved at send)" in out
+    assert fake.writes() == []
+
+
+def test_assignee_empty_default_workspace_resolves_from_task_live(monkeypatch):
+    monkeypatch.setattr(update_task._asana, "WORKSPACE", "")
+    fake = FakeAsana()
+    run(monkeypatch, fake, "--assignee", "ann@example.com")
+    assert workspaces == ["202"]
+    puts = [c for c in fake.writes() if c[0] == "PUT"]
+    assert len(puts) == 1 and puts[0][2]["data"] == {"data": {"assignee": USER}}
+
+
+def test_assignee_and_follower_emails_read_task_workspace_once(monkeypatch):
+    fake = FakeAsana()
+    run(monkeypatch, fake, "--token-secret", "other-pat", "--token-project", "proj",
+        "--assignee", "ann@example.com", "--add-follower", "bo@example.com")
+    assert workspaces == ["202", "202"]
+    ws_reads = [c for c in fake.calls if c[0] == "GET" and c[2].get("params", {}).get("opt_fields") == "workspace.gid"]
+    assert len(ws_reads) == 1
+    assert add_calls(fake)[0][2] == {"data": {"data": {"followers": [USER2]}}}
+
+
+def test_assignee_empty_default_workspace_dry_run_skips_malformed_lookup(monkeypatch, capsys):
+    monkeypatch.setattr(update_task._asana, "WORKSPACE", "")
+    fake = FakeAsana()
+    lookups = run(monkeypatch, fake, "--assignee", "ann@example.com", "--dry-run")
+    assert lookups == []
+    assert fake.calls == []
+    assert "Assignee: ann@example.com -> (resolved at send)" in capsys.readouterr().out
+
+
+def test_assignee_null_workspace_on_task_surfaces_clean_error(monkeypatch):
+    class NullWs(FakeAsana):
+        def __call__(self, method, path, token, **kwargs):
+            if method == "GET" and kwargs.get("params", {}).get("opt_fields") == "workspace.gid":
+                return {"data": {"workspace": None}}
+            return super().__call__(method, path, token, **kwargs)
+
+    fake = NullWs()
+    with pytest.raises(SystemExit) as exc:
+        run(monkeypatch, fake, "--token-secret", "other-pat", "--token-project", "proj",
+            "--assignee", "ann@example.com")
+    assert "the task names no workspace" in str(exc.value)
+    assert "pass a user gid" in str(exc.value)
+    assert fake.writes() == []
+
+
+def test_assignee_and_follower_dry_run_ws_failure_marks_both_resolved_at_send(monkeypatch, capsys):
+    class NoWorkspace(FakeAsana):
+        def __call__(self, method, path, token, **kwargs):
+            self.calls.append((method, path, kwargs))
+            raise OSError("down")
+
+    fake = NoWorkspace()
+    run(monkeypatch, fake, "--token-secret", "other-pat", "--token-project", "proj",
+        "--assignee", "ann@example.com", "--add-follower", "bo@example.com", "--dry-run")
+    out = capsys.readouterr().out
+    assert "Assignee: ann@example.com -> (resolved at send)" in out
+    assert '"bo@example.com (resolved at send)"' in out
+    assert len(fake.calls) == 1
