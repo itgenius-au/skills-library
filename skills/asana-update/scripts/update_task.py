@@ -116,7 +116,7 @@ import json
 import sys
 
 import _asana
-from _asana import add_token_args, fetch_token, request, task_url, extract_task_gid, token_request, resolve_user_gid, profile_workspace, WORKSPACE
+from _asana import add_token_args, fetch_token, request, task_url, extract_task_gid, token_request, resolve_user_gid, profile_workspace
 
 
 def parse_custom_field(pair: str):
@@ -453,6 +453,36 @@ def remove_followers(task_gid, token, gids):
     print(f"Removed followers from {task_url(task_gid)}: {', '.join(gids)}")
 
 
+def _resolve_email_workspace(args, token: str, token_kwargs: dict, flag_label: str, hint: str):
+    """Return workspace gid for user-email resolution, or None when dry-run cannot read it.
+
+    With alternate credentials that name no profile workspace, or in a live run
+    when _asana.WORKSPACE is blank, read the target task's workspace so lookups
+    never query an inaccessible or empty default workspace.
+    """
+    prof_ws = profile_workspace(args)
+    if prof_ws:
+        return prof_ws
+    default_ws = _asana.WORKSPACE
+    if default_ws and not token_kwargs:
+        return default_ws
+    if not token_kwargs and args.dry_run:
+        return None
+    try:
+        resp = request("GET", f"/tasks/{extract_task_gid(args.task)}", token,
+                       params={"opt_fields": "workspace.gid"})
+        ws = ((resp or {}).get("data") or {}).get("workspace")
+        ws_gid = ws.get("gid") if isinstance(ws, dict) else None
+        if not ws_gid:
+            raise ValueError("the task names no workspace")
+        return ws_gid
+    except Exception as exc:
+        if not args.dry_run:
+            sys.exit(f"nothing written: could not read the workspace of {args.task} "
+                     f"to resolve {flag_label} ({exc}); {hint}")
+        return None
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__,
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -620,20 +650,34 @@ def main():
             and not args.remove_follower and not follower_values and not tags):
         p.error("nothing to update (provide at least one field)")
 
-    # An email assignee is resolved to a gid (a read) before any write. In a dry
-    # run no read failure is fatal: say it resolves at send and go on.
-    assignee_token = None
+    # Email lookups (--assignee and --add-follower) share one token + workspace lookup.
+    # In a dry run no read failure is fatal: say it resolves at send and go on.
+    shared_token = None
+    email_ws = None
+    ws_failed_dry = False
+
+    def resolve_token_and_ws(token_err_label: str, ws_err_label: str, hint: str):
+        nonlocal shared_token, email_ws, ws_failed_dry
+        if shared_token is None:
+            try:
+                shared_token = fetch_token(**token_kwargs)
+            except (subprocess.CalledProcessError, OSError, SystemExit) as exc:
+                if not args.dry_run:
+                    sys.exit(f"nothing written: could not read the token to resolve "
+                             f"{token_err_label}: {exc}")
+                return None, None
+        if email_ws is None and not ws_failed_dry:
+            email_ws = _resolve_email_workspace(args, shared_token, token_kwargs, ws_err_label, hint)
+            if email_ws is None:
+                ws_failed_dry = True
+        return (None, None) if ws_failed_dry else (shared_token, email_ws)
+
     if "@" in (args.assignee or ""):
-        try:
-            assignee_token = fetch_token(**token_kwargs)
-        except (subprocess.CalledProcessError, OSError, SystemExit) as exc:
-            if not args.dry_run:
-                sys.exit(f"nothing written: could not read the token to resolve "
-                         f"{args.assignee!r}: {exc}")
+        assignee_token, assignee_ws = resolve_token_and_ws(
+            f"{args.assignee!r}", "--assignee email", "pass a user gid")
         if assignee_token is not None:
             try:
-                data["assignee"] = resolve_user_gid(
-                    args.assignee, assignee_token, profile_workspace(args) or WORKSPACE)
+                data["assignee"] = resolve_user_gid(args.assignee, assignee_token, assignee_ws)
                 if args.dry_run:
                     print(f"Assignee: {args.assignee} -> {data['assignee']}")
             except (Exception, SystemExit) as exc:
@@ -641,7 +685,6 @@ def main():
                     reason = (str(exc) if isinstance(exc, SystemExit)
                               else f"lookup failed ({type(exc).__name__})")
                     sys.exit(f"nothing written: could not resolve {args.assignee!r}: {reason}")
-                assignee_token = None
                 # An unknown user is a refusal live; a failed lookup is not known yet.
                 if isinstance(exc, SystemExit):
                     print(f"Assignee: {args.assignee} -> UNKNOWN (live run refuses)")
@@ -653,30 +696,9 @@ def main():
     # on create_task.py. In a dry run no read failure is fatal: say it resolves at send.
     follower_gids = []
     if follower_values:
-        lookup_token = assignee_token
-        if lookup_token is None and any("@" in v for v in follower_values):
-            try:
-                lookup_token = fetch_token(**token_kwargs)
-            except (subprocess.CalledProcessError, OSError, SystemExit) as exc:
-                if not args.dry_run:
-                    sys.exit(f"nothing written: could not read the token to resolve "
-                             f"--add-follower: {exc}")
-        # Another workspace (alternate credentials, no profile workspace): look the emails
-        # up in the task's own workspace, as create_task.py --follower does. A failed
-        # read is a refusal live; in a dry run the emails stay unresolved.
-        follower_ws = profile_workspace(args) or WORKSPACE
-        if (lookup_token is not None and token_kwargs and not profile_workspace(args)
-                and any("@" in v for v in follower_values)):
-            try:
-                follower_ws = request("GET", f"/tasks/{extract_task_gid(args.task)}", lookup_token,
-                                      params={"opt_fields": "workspace.gid"})["data"]["workspace"]["gid"]
-                if not follower_ws:
-                    raise ValueError("the task names no workspace")
-            except Exception as exc:
-                if not args.dry_run:
-                    sys.exit(f"nothing written: could not read the workspace of {args.task} "
-                             f"to resolve --add-follower emails ({exc}); pass follower gids")
-                lookup_token = None
+        lookup_token, follower_ws = ((None, None) if not any("@" in v for v in follower_values)
+                                     else resolve_token_and_ws(
+                                         "--add-follower", "--add-follower emails", "pass follower gids"))
         for value in follower_values:
             if "@" not in value:
                 gid = value
@@ -720,7 +742,7 @@ def main():
     _asana.write_gate(args)
     task_gid = extract_task_gid(args.task)
     try:
-        token = assignee_token or fetch_token(**token_kwargs)
+        token = shared_token or fetch_token(**token_kwargs)
     except subprocess.CalledProcessError as exc:
         sys.exit(f"nothing written: could not read secret "
                  f"{token_kwargs.get('secret_name', 'default')!r}: "
