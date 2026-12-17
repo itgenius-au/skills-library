@@ -3,6 +3,11 @@
 This project uses semantic versions. A new or renamed skill is a minor bump. A fix or a docs
 change is a patch.
 
+## 1.7.2 - 2026-12-17
+
+- Add the display name "itGenius Skills Library", so Claude apps show a friendly name instead of
+  `skills-library`. The plugin ID and install command do not change.
+
 ## 1.7.1 - 2026-12-12
 
 - `asana-update`: resolve `--assignee <email>` in the target task's own workspace when alternate
